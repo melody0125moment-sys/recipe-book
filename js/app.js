@@ -223,6 +223,17 @@ function mealOptionsHtml(selected) {
     ).join("")
   );
 }
+function planStatusOptionsHtml(selected) {
+  return [
+    ["planned", "作る予定"],
+    ["cooked", "作った"],
+  ]
+    .map(
+      ([value, label]) =>
+        `<option value="${value}"${value === selected ? " selected" : ""}>${label}</option>`,
+    )
+    .join("");
+}
 
 /* ---------- サンプルデータ（モック） ---------- */
 function seedMockData() {
@@ -1284,11 +1295,10 @@ function openDetail(id) {
     ? history
         .map(
           (p) => `<div class="day-entry history-entry">
-        <span class="grow">${formatDateJa(p.date)}・${p.status === "cooked" ? "作った" : "作る予定"}</span>
-        <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
         <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
-        ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
-        <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
+        <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
+        <select class="plan-status-select" data-plan-status="${esc(p.id)}" aria-label="作る予定／作ったを変更">${planStatusOptionsHtml(p.status)}</select>
+        <button class="btn btn-small btn-danger history-delete" type="button" data-plan-delete="${esc(p.id)}" aria-label="この記録を削除" title="削除"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
       </div>`,
         )
         .join("")
@@ -1417,6 +1427,23 @@ function bindPlanButtons(root, after) {
       } catch (err) {
         alert("エラー: " + err.message);
         el.value = plan.meal || "";
+      }
+    });
+  });
+  root.querySelectorAll("[data-plan-status]").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const plan = state.data.plans.find(
+        (p) => p.id === el.dataset.planStatus,
+      );
+      if (!plan || el.value === plan.status) return;
+      try {
+        await apiSavePlan({ ...plan, status: el.value });
+        renderAll();
+        if (after) after();
+        showStatus("変更しました");
+      } catch (err) {
+        alert("エラー: " + err.message);
+        el.value = plan.status;
       }
     });
   });
@@ -1899,10 +1926,10 @@ function isWeekCalendar() {
     window.matchMedia(CAL_WEEK_QUERY).matches
   );
 }
-// その日を含む週の日曜日
+// その日を含む週の月曜日（月曜始まり）
 function weekStartOf(date) {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  d.setDate(d.getDate() - d.getDay());
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return d;
 }
 function addDays(date, days) {
@@ -1946,7 +1973,7 @@ function renderCalendar() {
   const first = new Date(year, month, 1);
   const start = week
     ? weekStartOf(state.calCursor)
-    : new Date(year, month, 1 - first.getDay());
+    : new Date(year, month, 1 - ((first.getDay() + 6) % 7));
   const dayCount = week ? 7 : 42;
   $("cal-title").textContent = week
     ? weekTitle(start)
@@ -1959,9 +1986,11 @@ function renderCalendar() {
     (plansByDate[p.date] = plansByDate[p.date] || []).push(p);
   });
 
-  let html = ["日", "月", "火", "水", "木", "金", "土"]
-    .map((d) => `<div class="cal-dow">${d}</div>`)
-    .join("");
+  const dowLabels = ["月", "火", "水", "木", "金", "土", "日"];
+  // 週表示は1日1行のリスト形式なので、曜日の見出し行は出さない
+  let html = week
+    ? ""
+    : dowLabels.map((d) => `<div class="cal-dow">${d}</div>`).join("");
   for (let i = 0; i < dayCount; i += 1) {
     const d = new Date(
       start.getFullYear(),
@@ -1980,9 +2009,15 @@ function renderCalendar() {
     if (!week && d.getMonth() !== month) classes.push("other-month");
     if (dateStr === todayStr()) classes.push("today");
     if (dateStr === state.selectedDate) classes.push("selected");
-    html += `<button type="button" class="${classes.join(" ")}" data-cal-date="${dateStr}">
+    if (week) {
+      html += `<button type="button" class="${classes.join(" ")}" data-cal-date="${dateStr}" aria-label="${formatDateJa(dateStr)}（${dowLabels[i]}）">
+      <span class="cal-week-label"><span class="cal-week-dow">${dowLabels[i]}</span><span class="cal-week-num">${d.getDate()}</span></span><span class="cal-week-entries">${entries}</span>
+    </button>`;
+    } else {
+      html += `<button type="button" class="${classes.join(" ")}" data-cal-date="${dateStr}">
       <span class="cal-day-num">${d.getDate()}</span>${entries}
     </button>`;
+    }
   }
   const grid = $("calendar-grid");
   grid.classList.toggle("is-week", week);
