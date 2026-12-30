@@ -2012,6 +2012,17 @@ function bindCloseButtons(root) {
     el.addEventListener("click", () => closeModal(el.dataset.close));
   });
 }
+// 登録・編集モーダルと買い物送信モーダルは、入力・チェック途中を
+// 失わないよう背景クリック（data-closeを付けていない）とEscキーでは
+// 閉じない。閉じるのは×ボタンとキャンセルボタンだけ。
+// 詳細モーダルだけEscキーでも閉じられる。
+function bindModalEscape() {
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("form-modal").hidden || !$("shopping-modal").hidden) return;
+    if (!$("detail-modal").hidden) closeModal("detail");
+  });
+}
 function switchView(view) {
   document
     .querySelectorAll(".tab")
@@ -2392,6 +2403,7 @@ function init() {
   renderFilterTags();
   renderSettings();
   bindCloseButtons(document);
+  bindModalEscape();
 
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.addEventListener("click", () => switchView(tab.dataset.view));

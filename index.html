@@ -273,9 +273,9 @@
       </div>
     </div>
 
-    <!-- 登録・編集モーダル -->
+    <!-- 登録・編集モーダル（入力途中を失わないよう背景クリックでは閉じない） -->
     <div id="form-modal" class="modal" hidden>
-      <div class="modal-backdrop" data-close="form"></div>
+      <div class="modal-backdrop"></div>
       <div class="modal-sheet" role="dialog" aria-modal="true">
         <button
           class="modal-close"
@@ -404,9 +404,9 @@
       </div>
     </div>
 
-    <!-- 買い物へ送るモーダル -->
+    <!-- 買い物へ送るモーダル（チェック途中を失わないよう背景クリックでは閉じない） -->
     <div id="shopping-modal" class="modal" hidden>
-      <div class="modal-backdrop" data-close="shopping"></div>
+      <div class="modal-backdrop"></div>
       <div class="modal-sheet" role="dialog" aria-modal="true">
         <button
           class="modal-close"
