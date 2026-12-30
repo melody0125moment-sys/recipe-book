@@ -2042,17 +2042,22 @@ function renderDayPanel() {
         <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
         <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
         ${recipe ? `<button class="btn btn-small day-entry-detail" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
+        <span class="day-entry-break-mobile" aria-hidden="true"></span>
+        ${recipe && p.status === "planned" ? `<button class="btn btn-small day-entry-shopping" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>` : ""}
+        <button class="btn btn-small btn-danger day-entry-delete" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
       </div>`;
         })
         .join("")
     : '<p class="muted">この日の予定・記録はありません。</p>';
-  $("day-recipe").innerHTML = state.data.recipes
-    .map((r) => `<option value="${esc(r.id)}">${esc(r.title)}</option>`)
-    .join("");
   $("day-entries")
     .querySelectorAll("[data-day-detail]")
     .forEach((el) => {
       el.addEventListener("click", () => openDetail(el.dataset.dayDetail));
+    });
+  $("day-entries")
+    .querySelectorAll("[data-day-shopping]")
+    .forEach((el) => {
+      el.addEventListener("click", () => openShopping(el.dataset.dayShopping));
     });
   bindPlanButtons($("day-entries"), null);
 }
@@ -2877,24 +2882,6 @@ function init() {
     else if (typeof calQuery.addListener === "function")
       calQuery.addListener(onCalWidthChange);
   }
-  $("day-add-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!state.selectedDate || !$("day-recipe").value) return;
-    try {
-      await apiSavePlan({
-        id: uid(),
-        recipeId: $("day-recipe").value,
-        date: state.selectedDate,
-        meal: $("day-meal").value,
-        status: $("day-status").value,
-        memo: "",
-      });
-      renderAll();
-      showStatus("追加しました");
-    } catch (err) {
-      alert("エラー: " + err.message);
-    }
-  });
 
   document.querySelectorAll("[data-add-row]").forEach((el) => {
     el.addEventListener("click", () => addIngredientRow(el.dataset.addRow));

@@ -707,14 +707,12 @@ legend {
   max-width: 100%;
 }
 /* カレンダーのその日の詳細:
-   PC幅は「料理名・ステータス・日付・時間帯・詳細」を1行に並べ、
-   スマホ幅は料理名のすぐ隣にステータスを置いて2段にする。
+   1行目に料理名とそのすぐ隣にステータス、2行目に日付・時間帯・詳細・
+   買い物へ・削除を並べる。スマホ幅では買い物へと削除を次の行へ回す。
    タイトルが縦に折れないよう overflow-wrap: anywhere は付けない */
 .day-panel-entry {
-  display: grid;
-  grid-template-columns:
-    minmax(0, max-content) auto minmax(0, 11rem) minmax(0, 7.5rem) auto;
-  justify-content: start;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.7rem;
 }
@@ -724,45 +722,46 @@ legend {
   overflow-wrap: normal;
   word-break: normal;
 }
-.day-panel-entry .plan-status-select,
-.day-panel-entry .plan-meal-select,
-.day-panel-entry .plan-date-input {
-  width: 100%;
+.day-panel-entry .day-entry-status-select {
+  flex: none;
+  width: auto;
 }
 .day-entry-break {
-  display: none;
+  display: block;
+  flex-basis: 100%;
+  height: 0;
 }
-.day-entry-detail {
+.day-panel-entry .plan-date-input {
+  flex: 0 1 11rem;
+  width: auto;
+}
+.day-panel-entry .plan-meal-select {
+  flex: 0 1 7.5rem;
+  width: auto;
+}
+.day-entry-detail,
+.day-entry-shopping,
+.day-entry-delete {
+  flex: none;
   white-space: nowrap;
 }
+.day-entry-break-mobile {
+  display: none;
+}
 @media (max-width: 640px) {
-  .day-panel-entry {
-    display: flex;
-    flex-wrap: wrap;
-  }
   .day-entry-title {
-    flex: 0 1 auto;
     max-width: none;
-  }
-  .day-entry-status-select {
-    flex: none;
-    width: auto;
-  }
-  .day-entry-break {
-    display: block;
-    flex-basis: 100%;
-    height: 0;
   }
   .day-panel-entry .plan-date-input {
     flex: 1 1 8rem;
-    width: auto;
   }
   .day-panel-entry .plan-meal-select {
     flex: 0 1 7rem;
-    width: auto;
   }
-  .day-entry-detail {
-    flex: none;
+  .day-entry-break-mobile {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
   }
 }
 /* 詳細モーダルの履歴: 日付欄・時間帯欄・ステータス欄・削除を1行に並べ、
@@ -785,21 +784,6 @@ legend {
   flex: none;
   margin-left: auto;
   padding: 0.35rem 0.55rem;
-}
-.day-add {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  gap: 0.6rem;
-  margin-top: 0.9rem;
-}
-.day-add > * {
-  min-width: 0;
-  max-width: 100%;
-}
-@media (max-width: 560px) {
-  .day-add {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .field {
