@@ -486,6 +486,7 @@ const state = {
   pantryLowPending: new Set(), // 処理中の常備材料（名前＋照合名のキー）
   filterTags: new Set(),
   calCursor: null, // Date（カレンダーの基準日。月表示ではその月、週表示ではその週）
+  calPeriodMonth: "", // YYYY-MM（週が月をまたいでも、選択中の年月を保持する）
   selectedDate: "",
   detailRecipeId: "",
   shoppingRecipeId: "",
@@ -1935,16 +1936,157 @@ function weekTitle(start) {
     return `${y}年${m}月${d}日〜${end.getMonth() + 1}月${end.getDate()}日`;
   return `${y}年${m}月${d}日〜${end.getDate()}日`;
 }
+function monthValue(year, monthIndex) {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+}
+function parseMonthValue(value) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(value || ""));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  if (monthIndex < 0 || monthIndex > 11) return null;
+  return { year, monthIndex };
+}
+function parseDateValue(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+  if (!match) return null;
+  const date = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  );
+  return toDateStr(date) === value ? date : null;
+}
+// 年月プルダウンの選択肢。現在を中心に前後数年分を用意し、
+// 表示中・基準日・予定／記録データが範囲外ならその分だけ広げる。
+function calendarMonthOptions({
+  now = new Date(),
+  displayYear,
+  cursorYear,
+  plans = [],
+} = {}) {
+  const years = [now.getFullYear() - 2, now.getFullYear() + 3];
+  if (Number.isInteger(displayYear)) years.push(displayYear - 1, displayYear + 1);
+  if (Number.isInteger(cursorYear)) years.push(cursorYear);
+  (plans || []).forEach((plan) => {
+    const date = parseDateValue(plan && plan.date);
+    if (date) years.push(date.getFullYear());
+  });
+  const minYear = Math.min(...years);
+  const maxYear = Math.max(...years);
+  const options = [];
+  for (let year = minYear; year <= maxYear; year += 1) {
+    for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
+      options.push({
+        value: monthValue(year, monthIndex),
+        label: `${year}年${monthIndex + 1}月`,
+      });
+    }
+  }
+  return options;
+}
+function weekRangeLabel(start, selectedYear, selectedMonthIndex) {
+  const end = addDays(start, 6);
+  const startInSelectedMonth =
+    start.getFullYear() === selectedYear &&
+    start.getMonth() === selectedMonthIndex;
+  const endInSelectedMonth =
+    end.getFullYear() === selectedYear && end.getMonth() === selectedMonthIndex;
+  if (startInSelectedMonth && endInSelectedMonth) {
+    return `${start.getDate()}日〜${end.getDate()}日`;
+  }
+  if (start.getFullYear() !== end.getFullYear()) {
+    const startYear =
+      start.getFullYear() === selectedYear ? "" : `${start.getFullYear()}年`;
+    const endYear =
+      end.getFullYear() === selectedYear ? "" : `${end.getFullYear()}年`;
+    return `${startYear}${start.getMonth() + 1}月${start.getDate()}日〜${endYear}${end.getMonth() + 1}月${end.getDate()}日`;
+  }
+  return `${start.getMonth() + 1}月${start.getDate()}日〜${end.getMonth() + 1}月${end.getDate()}日`;
+}
+// 選択中の月に少しかかる週も含め、月曜始まりの週をすべて列挙する
+function weeksForMonth(year, monthIndex) {
+  const first = new Date(year, monthIndex, 1);
+  const last = new Date(year, monthIndex + 1, 0);
+  const weeks = [];
+  for (
+    let start = weekStartOf(first);
+    start <= last;
+    start = addDays(start, 7)
+  ) {
+    weeks.push({
+      start,
+      end: addDays(start, 6),
+      value: toDateStr(start),
+      label: weekRangeLabel(start, year, monthIndex),
+    });
+  }
+  return weeks;
+}
+function calendarDisplayMonth() {
+  return (
+    parseMonthValue(state.calPeriodMonth) || {
+      year: state.calCursor.getFullYear(),
+      monthIndex: state.calCursor.getMonth(),
+    }
+  );
+}
+function renderCalendarPeriodControls(week, year, monthIndex, weekStart) {
+  const monthSelect = $("cal-month-select");
+  const weekSelect = $("cal-week-select");
+  if (!monthSelect || !weekSelect) return;
+
+  monthSelect.innerHTML = calendarMonthOptions({
+    displayYear: year,
+    cursorYear: state.calCursor.getFullYear(),
+    plans: state.data.plans,
+  })
+    .map(
+      (option) =>
+        `<option value="${option.value}">${esc(option.label)}</option>`,
+    )
+    .join("");
+  monthSelect.value = monthValue(year, monthIndex);
+
+  weekSelect.hidden = !week;
+  if (week) {
+    weekSelect.innerHTML = weeksForMonth(year, monthIndex)
+      .map(
+        (option) =>
+          `<option value="${option.value}">${esc(option.label)}</option>`,
+      )
+      .join("");
+    weekSelect.value = toDateStr(weekStart);
+  }
+}
+function selectCalendarMonth(value) {
+  const selected = parseMonthValue(value);
+  if (!selected) return;
+  state.calPeriodMonth = monthValue(selected.year, selected.monthIndex);
+  // 週表示ではその月の最初の週（前月からまたぐ週を含む）を表示する
+  state.calCursor = new Date(selected.year, selected.monthIndex, 1);
+  renderCalendar();
+}
+function selectCalendarWeek(value) {
+  const selected = parseDateValue(value);
+  if (!selected) return;
+  state.calCursor = weekStartOf(selected);
+  // calPeriodMonthは保持し、月をまたぐ週でも選択中の年月表示を変えない
+  renderCalendar();
+}
 // 前へ／次へ。週表示では1週間、月表示では1か月動かす
 function moveCalendar(step) {
   if (!state.calCursor) state.calCursor = new Date();
   if (isWeekCalendar()) {
     state.calCursor = addDays(weekStartOf(state.calCursor), step * 7);
   } else {
-    state.calCursor = new Date(
+    // 週表示から切り替わった直後は基準日が前月の週の月曜日の場合があるため、
+    // 表示中の年月を基準に前月／翌月へ移動する
+    const display = calendarDisplayMonth();
+    state.calCursor = new Date(display.year, display.monthIndex + step, 1);
+    state.calPeriodMonth = monthValue(
       state.calCursor.getFullYear(),
-      state.calCursor.getMonth() + step,
-      1,
+      state.calCursor.getMonth(),
     );
   }
   renderCalendar();
@@ -1954,17 +2096,30 @@ function renderCalendar() {
     state.calCursor = new Date();
   }
   const week = isWeekCalendar();
-  const year = state.calCursor.getFullYear();
-  const month = state.calCursor.getMonth();
+  let display = calendarDisplayMonth();
+  const weekStart = weekStartOf(state.calCursor);
+  if (week) {
+    const monthStart = new Date(display.year, display.monthIndex, 1);
+    const monthEnd = new Date(display.year, display.monthIndex + 1, 0);
+    const weekEnd = addDays(weekStart, 6);
+    // 前週／翌週で選択中の月にかからなくなったら、表示月を週の月曜日の月に合わせる
+    if (weekEnd < monthStart || weekStart > monthEnd) {
+      display = {
+        year: weekStart.getFullYear(),
+        monthIndex: weekStart.getMonth(),
+      };
+    }
+  }
+  const year = display.year;
+  const month = display.monthIndex;
+  state.calPeriodMonth = monthValue(year, month);
 
   const first = new Date(year, month, 1);
   const start = week
-    ? weekStartOf(state.calCursor)
+    ? weekStart
     : new Date(year, month, 1 - ((first.getDay() + 6) % 7));
   const dayCount = week ? 7 : 42;
-  $("cal-title").textContent = week
-    ? weekTitle(start)
-    : `${year}年${month + 1}月`;
+  renderCalendarPeriodControls(week, year, month, start);
   $("cal-prev").innerHTML = `<i class="fa-solid fa-chevron-left" aria-hidden="true"></i>${week ? "前週" : "前月"}`;
   $("cal-next").innerHTML = `${week ? "翌週" : "翌月"}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>`;
 
@@ -2873,6 +3028,12 @@ function init() {
 
   $("cal-prev").addEventListener("click", () => moveCalendar(-1));
   $("cal-next").addEventListener("click", () => moveCalendar(1));
+  $("cal-month-select").addEventListener("change", (e) =>
+    selectCalendarMonth(e.target.value),
+  );
+  $("cal-week-select").addEventListener("change", (e) =>
+    selectCalendarWeek(e.target.value),
+  );
   // 画面幅が変わって月表示⇔週表示の境目を越えたら描き直す
   if (typeof window.matchMedia === "function") {
     const calQuery = window.matchMedia(CAL_WEEK_QUERY);
@@ -3138,6 +3299,11 @@ if (typeof module !== "undefined" && module.exports) {
     weekStartOf,
     addDays,
     weekTitle,
+    monthValue,
+    parseMonthValue,
+    calendarMonthOptions,
+    weekRangeLabel,
+    weeksForMonth,
     applyRecipeLocal,
     applyDeleteRecipeLocal,
     applyPlanLocal,

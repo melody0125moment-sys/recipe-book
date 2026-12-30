@@ -9,6 +9,10 @@
     <title>Recipe Book</title>
     <meta name="theme-color" content="#b4552d" />
     <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Recipe Book" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon.svg" />
     <link
@@ -129,7 +133,21 @@
             <button id="cal-prev" class="btn btn-ghost" type="button">
               <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>前月
             </button>
-            <h2 id="cal-title"></h2>
+            <div class="calendar-period">
+              <label class="sr-only" for="cal-month-select">表示する年月</label>
+              <select
+                id="cal-month-select"
+                class="cal-period-select cal-month-select"
+                aria-label="表示する年月"
+              ></select>
+              <label class="sr-only" for="cal-week-select">表示する週</label>
+              <select
+                id="cal-week-select"
+                class="cal-period-select cal-week-select"
+                aria-label="表示する週"
+                hidden
+              ></select>
+            </div>
             <button id="cal-next" class="btn btn-ghost" type="button">
               翌月<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
             </button>

@@ -25,6 +25,29 @@ body {
   font-family:
     "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans JP", sans-serif;
   line-height: 1.6;
+  /* 前週／翌週などの連打でダブルタップ拡大しないようにする。
+     ピンチ拡大自体は禁止しない。 */
+  touch-action: manipulation;
+}
+button,
+input,
+select,
+textarea,
+a,
+label,
+[role="button"] {
+  touch-action: manipulation;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 h1 {
   font-size: 1.25rem;
@@ -535,23 +558,65 @@ legend {
 }
 
 .calendar-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 0.4rem;
 }
-.calendar-head h2 {
-  margin: 0;
-  text-align: center;
+.calendar-period {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
   min-width: 0;
+}
+.calendar-head .cal-period-select {
+  /* 入力時拡大防止のため16pxを維持する */
+  font-size: 16px;
+  width: auto;
+  max-width: 100%;
+  padding: 0.45rem 0.55rem;
+  font-weight: 700;
+  text-align: center;
+}
+.calendar-head .cal-month-select {
+  flex: 0 1 9.5rem;
+}
+.calendar-head .cal-week-select {
+  flex: 0 1 13.5rem;
+}
+.calendar-head .cal-period-select[hidden] {
+  display: none;
 }
 .calendar-head .btn {
   flex: none;
   padding: 0.5rem 0.5rem;
 }
 @media (max-width: 640px) {
-  .calendar-head h2 {
-    font-size: 0.95rem;
+  .calendar-head {
+    grid-template-areas:
+      "prev month next"
+      "week week week";
+  }
+  #cal-prev {
+    grid-area: prev;
+  }
+  #cal-next {
+    grid-area: next;
+  }
+  /* 年月は前週／翌週の間、週はその下の行に置いて窮屈にしない */
+  .calendar-period {
+    display: contents;
+  }
+  .calendar-head .cal-month-select {
+    grid-area: month;
+    justify-self: center;
+    width: min(100%, 9.5rem);
+  }
+  .calendar-head .cal-week-select {
+    grid-area: week;
+    justify-self: center;
+    width: min(100%, 15rem);
   }
 }
 .calendar-legend {
