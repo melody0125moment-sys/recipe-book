@@ -1328,6 +1328,11 @@ pre.preview {
 .alias-parent-suggestions[hidden] {
   display: none;
 }
+/* 候補を選んだ直後、後続のclickを下のボタンへ抜けさせないため
+   見た目だけ消して少しの間その場に残す（JS側で400ms後に閉じる） */
+.alias-parent-suggestions.is-closing {
+  opacity: 0;
+}
 .alias-parent-option {
   display: block;
   width: 100%;
