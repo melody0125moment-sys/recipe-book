@@ -5,7 +5,33 @@
 - GAS URL未設定時はサンプルデータ（モック）で全画面が動く
 */
 
-const RECIPE_TYPES = ["主菜", "副菜", "汁物", "主食", "デザート", "その他"];
+const RECIPE_TYPES = ["主食", "主菜", "副菜", "汁物", "デザート", "その他"];
+// 目安時間プルダウンの選択肢。内部値は分（timeMin）。999 = 4時間以上（煮込み系）
+const TIME_OPTIONS = [
+  { value: "", label: "未設定" },
+  { value: 10, label: "〜10分" },
+  { value: 15, label: "〜15分" },
+  { value: 20, label: "〜20分" },
+  { value: 30, label: "〜30分" },
+  { value: 45, label: "〜45分" },
+  { value: 60, label: "〜1時間" },
+  { value: 90, label: "〜1時間30分" },
+  { value: 120, label: "〜2時間" },
+  { value: 180, label: "〜3時間" },
+  { value: 240, label: "〜4時間" },
+  { value: 999, label: "4時間以上" },
+];
+
+// 分 → 「約○時間○分」表示。未設定は空文字、999以上は「4時間以上」
+function formatTimeMin(min) {
+  const n = Number(min);
+  if (!n || n <= 0) return "";
+  if (n >= 999) return "4時間以上";
+  if (n < 60) return `約${n}分`;
+  const h = Math.floor(n / 60);
+  const m = n % 60;
+  return m ? `約${h}時間${m}分` : `約${h}時間`;
+}
 const RECIPE_TAGS = [
   "ダイエット向け",
   "簡単",
@@ -13,7 +39,6 @@ const RECIPE_TAGS = [
   "作り置き",
   "お弁当",
   "節約",
-  "子ども向け",
   "おもてなし",
 ];
 
@@ -153,8 +178,9 @@ function seedMockData() {
       url: "https://example.com/curry",
       photoUrl: "",
       type: "主菜",
+      author: "お母さん",
       tags: ["簡単"],
-      timeMin: 40,
+      timeMin: 45,
       memo: "サンプルです。自由に編集・削除してOK。",
       createdAt: addDays(-20),
       ingredients: [
@@ -217,6 +243,7 @@ function seedMockData() {
       url: "",
       photoUrl: "",
       type: "汁物",
+      author: "",
       tags: ["簡単", "ダイエット向け"],
       timeMin: 10,
       memo: "",
@@ -247,6 +274,7 @@ function seedMockData() {
       url: "",
       photoUrl: "",
       type: "副菜",
+      author: "自分",
       tags: ["簡単", "ダイエット向け", "作り置き"],
       timeMin: 5,
       memo: "",
@@ -288,6 +316,7 @@ function seedMockData() {
       url: "",
       photoUrl: "",
       type: "主食",
+      author: "お母さん",
       tags: ["簡単"],
       timeMin: 20,
       memo: "",
@@ -569,7 +598,12 @@ function recipeMatchesKeyword(recipe, query) {
   if (!query) return true;
   const q = normalizeName(query);
   const rq = resolveName(query);
-  const haystacks = [recipe.title, recipe.type, ...(recipe.tags || [])];
+  const haystacks = [
+    recipe.title,
+    recipe.type,
+    recipe.author,
+    ...(recipe.tags || []),
+  ];
   if (haystacks.some((h) => normalizeName(h).includes(q))) return true;
   return (recipe.ingredients || []).some(
     (i) =>
@@ -621,20 +655,26 @@ function cardHtml(recipe) {
     : `<div class="card-photo-placeholder">${esc((recipe.title || "?").slice(0, 1))}</div>`;
   const meta = [
     recipe.type,
-    recipe.timeMin ? `約${recipe.timeMin}分` : "",
-    stats.count ? `作った回数 ${stats.count}回` : "まだ作ってない",
-    stats.last ? `最後 ${formatDateJa(stats.last)}` : "",
+    formatTimeMin(recipe.timeMin),
+    stats.count ? `${stats.count}回作った` : "",
   ]
     .filter(Boolean)
     .map((m) => `<span>${esc(m)}</span>`)
     .join("");
-  const tags = (recipe.tags || [])
-    .map((t) => `<span class="tag">${esc(t)}</span>`)
-    .join("");
+  const allTags = recipe.tags || [];
+  const tags =
+    allTags
+      .slice(0, 2)
+      .map((t) => `<span class="tag">${esc(t)}</span>`)
+      .join("") +
+    (allTags.length > 2
+      ? `<span class="tag">+${allTags.length - 2}</span>`
+      : "");
   return `<button class="recipe-card" type="button" data-recipe-id="${esc(recipe.id)}">
     ${photo}
     <div class="card-body">
       <p class="card-title">${esc(recipe.title)}</p>
+      ${recipe.author ? `<div class="card-author">${esc(recipe.author)}</div>` : ""}
       <div class="card-meta">${meta}</div>
       ${tags ? `<div class="tag-list">${tags}</div>` : ""}
     </div>
@@ -713,7 +753,8 @@ function openDetail(id) {
     <h2 style="margin-top:.8rem">${esc(recipe.title)}</h2>
     <div class="card-meta">
       <span>${esc(recipe.type || "")}</span>
-      ${recipe.timeMin ? `<span>約${esc(recipe.timeMin)}分</span>` : ""}
+      ${formatTimeMin(recipe.timeMin) ? `<span>${formatTimeMin(recipe.timeMin)}</span>` : ""}
+      ${recipe.author ? `<span>レシピ開発者：${esc(recipe.author)}</span>` : ""}
       <span>作った回数 ${stats.count}回</span>
       ${stats.last ? `<span>最後に作った日 ${formatDateJa(stats.last)}</span>` : ""}
     </div>
@@ -896,7 +937,24 @@ function openForm(recipe) {
   $("f-title").value = recipe ? recipe.title : "";
   $("f-photo").value = recipe ? recipe.photoUrl || "" : "";
   $("f-type").value = recipe ? recipe.type || "主菜" : "主菜";
-  $("f-time").value = recipe && recipe.timeMin ? recipe.timeMin : "";
+  $("f-author").value = recipe ? recipe.author || "" : "";
+  // 目安時間: 選択肢に無い既存値（例40分）は一時的な選択肢を足して壊れないようにする
+  const timeSel = $("f-time");
+  timeSel
+    .querySelectorAll("option[data-temp]")
+    .forEach((opt) => opt.remove());
+  const timeVal = recipe && recipe.timeMin ? Number(recipe.timeMin) : "";
+  if (
+    timeVal !== "" &&
+    !TIME_OPTIONS.some((o) => String(o.value) === String(timeVal))
+  ) {
+    const opt = document.createElement("option");
+    opt.value = String(timeVal);
+    opt.textContent = formatTimeMin(timeVal);
+    opt.dataset.temp = "1";
+    timeSel.appendChild(opt);
+  }
+  timeSel.value = timeVal === "" ? "" : String(timeVal);
   $("f-memo").value = recipe ? recipe.memo || "" : "";
   $("f-meta-msg").textContent = "";
   updatePhotoPreview();
@@ -994,6 +1052,7 @@ function collectFormRecipe() {
     url: $("f-url").value.trim(),
     photoUrl: $("f-photo").value.trim(),
     type: $("f-type").value,
+    author: $("f-author").value.trim(),
     timeMin: $("f-time").value ? Number($("f-time").value) : "",
     tags: [...document.querySelectorAll("[data-form-tag].is-on")].map(
       (el) => el.dataset.formTag,
@@ -1074,7 +1133,7 @@ function renderHave() {
             : `<span class="badge-missing">あと${missing.length}つ</span>`
         }
       </div>
-      <div class="muted">${esc(recipe.type || "")}${recipe.timeMin ? `・約${esc(recipe.timeMin)}分` : ""}・材料 ${matched}/${total} 揃ってる</div>
+      <div class="muted">${esc(recipe.type || "")}${formatTimeMin(recipe.timeMin) ? `・${formatTimeMin(recipe.timeMin)}` : ""}・材料 ${matched}/${total} 揃ってる</div>
       ${missing.length ? `<div class="muted">足りないもの：${missing.map((m) => esc(m.name)).join("、")}</div>` : ""}
     </div>`,
       )
@@ -1354,6 +1413,9 @@ function init() {
     ).join("");
   $("f-type").innerHTML = RECIPE_TYPES.map(
     (t) => `<option value="${esc(t)}">${esc(t)}</option>`,
+  ).join("");
+  $("f-time").innerHTML = TIME_OPTIONS.map(
+    (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`,
   ).join("");
   renderFilterTags();
   renderSettings();

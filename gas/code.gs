@@ -30,6 +30,9 @@ var SHEETS = {
     "memo",
     "createdAt",
     "updatedAt",
+    // author は既存シートのデータがずれないよう末尾に追加する。
+    // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
+    "author",
   ],
   ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "sort"],
   aliases: ["canonical", "aliases"],
@@ -115,8 +118,9 @@ function setupSampleData() {
       url: "https://example.com/curry",
       photoUrl: "",
       type: "主菜",
+      author: "お母さん",
       tags: ["簡単"],
-      timeMin: 40,
+      timeMin: 45,
       memo: "サンプルです。",
       createdAt: today,
       ingredients: [
@@ -318,6 +322,7 @@ function listAll_() {
         .filter(Boolean),
       timeMin: r.timeMin === "" ? "" : Number(r.timeMin),
       memo: String(r.memo || ""),
+      author: String(r.author || ""),
       createdAt: dateStr_(r.createdAt),
       ingredients: byRecipe[r.id] || [],
     };
@@ -371,6 +376,7 @@ function saveRecipe_(payload) {
     r.memo || "",
     r.createdAt || today,
     today,
+    r.author || "",
   ]);
   deleteRowsWhere_("ingredients", 1, id); // recipeId列
   var sheet = sheet_("ingredients");

@@ -48,7 +48,7 @@
           <input
             id="search-input"
             type="search"
-            placeholder="キーワード・材料名で検索（例：ねぎ）"
+            placeholder="キーワード・材料名・開発者で検索（例：ねぎ）"
             autocomplete="off"
           />
           <div class="filter-row">
@@ -59,7 +59,9 @@
               <option value="">時間：すべて</option>
               <option value="15">15分以内</option>
               <option value="30">30分以内</option>
-              <option value="60">60分以内</option>
+              <option value="60">1時間以内</option>
+              <option value="120">2時間以内</option>
+              <option value="240">4時間以内</option>
             </select>
             <select id="filter-sort" aria-label="並び順">
               <option value="new">新しい順</option>
@@ -240,6 +242,15 @@
             />
           </label>
           <label class="field"
+            >レシピ開発者
+            <input
+              id="f-author"
+              type="text"
+              placeholder="例：リュウジ、栗原はるみ、お母さん"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field"
             >出来上がり写真URL
             <input id="f-photo" type="url" placeholder="https://..." />
           </label>
@@ -250,14 +261,8 @@
               <select id="f-type"></select>
             </label>
             <label class="field"
-              >目安時間（分）
-              <input
-                id="f-time"
-                type="number"
-                min="0"
-                step="5"
-                placeholder="30"
-              />
+              >目安時間
+              <select id="f-time"></select>
             </label>
           </div>
           <fieldset class="field">
