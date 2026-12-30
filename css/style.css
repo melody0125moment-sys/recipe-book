@@ -706,52 +706,63 @@ legend {
   min-width: 0;
   max-width: 100%;
 }
-/* カレンダーのその日の詳細は段組みにする。
-   1行目: レシピ名とステータスのプルダウン / 2行目: 時間帯・日付・詳細 /
-   3行目: 買い物へ・削除。タイトルが縦に折れないよう
-   overflow-wrap: anywhere はタイトルには付けない */
+/* カレンダーのその日の詳細:
+   PC幅は「料理名・ステータス・日付・時間帯・詳細」を1行に並べ、
+   スマホ幅は料理名のすぐ隣にステータスを置いて2段にする。
+   タイトルが縦に折れないよう overflow-wrap: anywhere は付けない */
 .day-panel-entry {
-  display: block;
-}
-.day-entry-head {
-  display: flex;
+  display: grid;
+  grid-template-columns:
+    minmax(0, max-content) auto minmax(0, 11rem) minmax(0, 7.5rem) auto;
+  justify-content: start;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.7rem;
-  min-width: 0;
+  gap: 0.5rem 0.7rem;
 }
 .day-entry-title {
-  flex: 1 1 8rem;
   min-width: 0;
+  max-width: 22rem;
   overflow-wrap: normal;
   word-break: normal;
 }
-.day-entry-status-select {
-  flex: none;
-  margin-left: auto;
-}
-.day-entry-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 7.5rem) minmax(0, 11rem) auto;
-  justify-content: start;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-}
-.day-entry-controls select,
-.day-entry-controls input {
+.day-panel-entry .plan-status-select,
+.day-panel-entry .plan-meal-select,
+.day-panel-entry .plan-date-input {
   width: 100%;
 }
-.day-entry-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
+.day-entry-break {
+  display: none;
+}
+.day-entry-detail {
+  white-space: nowrap;
 }
 @media (max-width: 640px) {
-  .day-entry-controls {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
-    justify-content: stretch;
+  .day-panel-entry {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .day-entry-title {
+    flex: 0 1 auto;
+    max-width: none;
+  }
+  .day-entry-status-select {
+    flex: none;
+    width: auto;
+  }
+  .day-entry-break {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .day-panel-entry .plan-date-input {
+    flex: 1 1 8rem;
+    width: auto;
+  }
+  .day-panel-entry .plan-meal-select {
+    flex: 0 1 7rem;
+    width: auto;
+  }
+  .day-entry-detail {
+    flex: none;
   }
 }
 /* 詳細モーダルの履歴: 日付欄・時間帯欄・ステータス欄・削除を1行に並べ、

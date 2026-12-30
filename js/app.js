@@ -2036,19 +2036,12 @@ function renderDayPanel() {
         .map((p) => {
           const recipe = recipeById(p.recipeId);
           return `<div class="day-entry day-panel-entry">
-        <div class="day-entry-head">
-          <strong class="day-entry-title">${esc(recipe ? recipe.title : "(削除済み)")}</strong>
-          <select class="plan-status-select day-entry-status-select" data-plan-status="${esc(p.id)}" aria-label="作る予定／作ったを変更">${planStatusOptionsHtml(p.status)}</select>
-        </div>
-        <div class="day-entry-controls">
-          <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
-          <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
-          ${recipe ? `<button class="btn btn-small" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
-        </div>
-        <div class="day-entry-actions">
-          ${p.status === "planned" && recipe ? `<button class="btn btn-small" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>` : ""}
-          <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
-        </div>
+        <strong class="day-entry-title">${esc(recipe ? recipe.title : "(削除済み)")}</strong>
+        <select class="plan-status-select day-entry-status-select" data-plan-status="${esc(p.id)}" aria-label="作る予定／作ったを変更">${planStatusOptionsHtml(p.status)}</select>
+        <span class="day-entry-break" aria-hidden="true"></span>
+        <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
+        <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
+        ${recipe ? `<button class="btn btn-small day-entry-detail" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
       </div>`;
         })
         .join("")
@@ -2060,11 +2053,6 @@ function renderDayPanel() {
     .querySelectorAll("[data-day-detail]")
     .forEach((el) => {
       el.addEventListener("click", () => openDetail(el.dataset.dayDetail));
-    });
-  $("day-entries")
-    .querySelectorAll("[data-day-shopping]")
-    .forEach((el) => {
-      el.addEventListener("click", () => openShopping(el.dataset.dayShopping));
     });
   bindPlanButtons($("day-entries"), null);
 }
