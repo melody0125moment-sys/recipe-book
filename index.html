@@ -109,15 +109,6 @@
               aria-label="常備材料の名前"
               autocomplete="off"
             />
-            <input
-              id="pantry-match-input"
-              type="text"
-              list="ingredient-names"
-              placeholder="照合名（自動）"
-              title="照合に使う名前（自動入力・編集可）"
-              aria-label="常備材料の照合名"
-              autocomplete="off"
-            />
             <button id="pantry-add" class="btn btn-primary" type="button">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
             </button>
@@ -202,16 +193,28 @@
               </div>
             </div>
             <div class="alias-form-row">
-              <label class="field"
-                >親
-                <input
-                  id="alias-parent"
-                  type="text"
-                  list="alias-parents"
-                  placeholder="なし"
-                  autocomplete="off"
-                />
-              </label>
+              <div class="field">
+                <label for="alias-parent">親</label>
+                <div class="alias-parent-combo">
+                  <input
+                    id="alias-parent"
+                    type="text"
+                    placeholder="なし"
+                    autocomplete="off"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="alias-parent-suggestions"
+                  />
+                  <div
+                    id="alias-parent-suggestions"
+                    class="alias-parent-suggestions"
+                    role="listbox"
+                    aria-label="親の候補"
+                    hidden
+                  ></div>
+                </div>
+              </div>
               <label class="field"
                 >カテゴリ
                 <input
@@ -223,7 +226,6 @@
                 />
               </label>
             </div>
-            <datalist id="alias-parents"></datalist>
             <datalist id="alias-categories"></datalist>
             <div class="btn-row">
               <button id="alias-save" class="btn btn-primary" type="submit">

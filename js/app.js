@@ -307,24 +307,6 @@ function namesMatch(a, b) {
   if (ra === rb) return true;
   return aliasAncestors(ra).has(rb) || aliasAncestors(rb).has(ra);
 }
-// 別名表で代表表記に解決できるものは代表表記を返す（例: 葱→ねぎ、玉葱→玉ねぎ）。
-// 子項目として登録済みの名前はそのまま（パスタ（1.6mm）→パスタ（1.6mm））。
-// 解決できないものは括弧書きを除いた名前を返す。
-function canonicalName(value) {
-  const trimmed = String(value == null ? "" : value).trim();
-  if (!trimmed) return "";
-  return (
-    canonicalDisplayMap.get(resolveName(trimmed)) ||
-    stripParenthetical(trimmed) ||
-    trimmed
-  );
-}
-// 常備材料の照合名の自動提案（例: パスタ（1.6mm）→子項目があればそのまま、
-// 無ければパスタ。葱（青い部分）→ねぎ）
-function deriveMatchName(value) {
-  if (!String(value == null ? "" : value).trim()) return "";
-  return canonicalName(value);
-}
 // 項目の子孫（代表表記の正規化キー）の集合。親選択の循環防止に使う。
 function aliasDescendantKeys(rows, canonical) {
   const childrenByParent = new Map();
@@ -419,6 +401,63 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
     },
     missingParent,
   };
+}
+// 親入力の候補。入力途中の文字列で代表表記・別名を部分一致検索し、
+// 編集中の項目とその子孫（循環になるもの）、フォームで入力中の名前は除く。
+// 前方一致・代表表記の一致を先に出し、カテゴリの定番順で並べる。
+function aliasParentCandidates(query, rows, editingCanonical, formNames) {
+  const q = normalizeName(query || "");
+  const effective = prepareAliasRows(rows || []);
+  const excluded = editingCanonical
+    ? aliasDescendantKeys(effective, editingCanonical)
+    : new Set();
+  if (editingCanonical) excluded.add(normalizeName(editingCanonical));
+  const formNameKeys = new Set(
+    (formNames || []).map((name) => normalizeName(name)).filter(Boolean),
+  );
+  const categoryRank = (category) => {
+    if (category === "未分類") return 999;
+    if (category === "その他") return 900;
+    const idx = ALIAS_CATEGORIES.indexOf(category);
+    return idx >= 0 ? idx : 100;
+  };
+  const candidates = [];
+  effective.forEach((row) => {
+    const canonicalKey = normalizeName(row.canonical);
+    if (excluded.has(canonicalKey)) return;
+    const names = aliasRowNames(row);
+    if (names.some((name) => formNameKeys.has(normalizeName(name)))) return;
+    let best = null;
+    names.forEach((name, idx) => {
+      const key = normalizeName(name);
+      if (q && !key.includes(q)) return;
+      const score =
+        (q && key === q ? 0 : q && key.startsWith(q) ? 1 : 2) * 10 +
+        (idx === 0 ? 0 : 1);
+      if (!best || score < best.score) best = { name, score };
+    });
+    if (!best) return;
+    const category = aliasEffectiveCategory(row, effective);
+    candidates.push({
+      canonical: row.canonical,
+      aliases: row.aliases || [],
+      matchedName: best.name,
+      parent: row.parent || "",
+      category,
+      score: best.score,
+      categoryRank: categoryRank(category),
+    });
+  });
+  return candidates
+    .sort(
+      (a, b) =>
+        a.score - b.score ||
+        a.categoryRank - b.categoryRank ||
+        a.category.localeCompare(b.category, "ja") ||
+        a.canonical.localeCompare(b.canonical, "ja"),
+    )
+    .slice(0, 20)
+    .map(({ score, categoryRank, ...candidate }) => candidate);
 }
 function mealOrder(meal) {
   const idx = MEALS.indexOf(meal || "");
@@ -674,7 +713,7 @@ function seedMockData() {
     },
   ];
   const pantry = ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].map(
-    (name) => ({ name, matchName: name, createdAt: fmt(today), low: false }),
+    (name) => ({ name, createdAt: fmt(today), low: false }),
   );
   return {
     recipes,
@@ -705,11 +744,13 @@ const state = {
   aliasEditingCanonical: "", // 表記ゆれタブで編集中の項目（代表表記）
   aliasFormNames: [], // 表記ゆれフォームでチップ表示中の名前（先頭が代表表記）
   aliasOpenCategories: null, // 開いているカテゴリ（null = 初回は全部開く）
+  aliasParentSuggestions: [], // 親入力で表示中の候補
+  aliasParentActiveIndex: -1, // 親候補でキーボード選択中の位置
   folderOptions: [],
   pantryLowMsg: "",
   pantrySendErrors: [],
   pantryFolderPrompt: null,
-  pantryLowPending: new Set(), // 処理中の常備材料（名前＋照合名のキー）
+  pantryLowPending: new Set(), // 処理中の常備材料（名前のキー）
   filterTags: new Set(),
   calCursor: null, // Date（カレンダーの基準日。月表示ではその月、週表示ではその週）
   calPeriodMonth: "", // YYYY-MM（週が月をまたいでも、選択中の年月を保持する）
@@ -985,25 +1026,20 @@ function applyPlanLocal(plan, res) {
 function applyDeletePlanLocal(id) {
   state.data.plans = state.data.plans.filter((p) => p.id !== id);
 }
-function applyPantryLocal(name, matchName, low, res) {
+function applyPantryLocal(name, low, res) {
   const r = res || {};
   const finalName = String(r.name || name || "").trim();
-  const finalMatch = String(r.matchName || matchName || "").trim();
   const finalLow =
     r.low !== undefined ? !!r.low : low !== undefined ? !!low : undefined;
-  const existing = (state.data.pantry || []).find(
-    (item) =>
-      isSamePantryItem(item, finalName, finalMatch) ||
-      // 旧データ（照合名なし）やGAS側で照合名が補われた場合は名前でも拾う
-      (pantryItemName(item).trim() === finalName &&
-        !String((item && item.matchName) || "").trim()),
+  const existing = (state.data.pantry || []).find((item) =>
+    isSamePantryItem(item, finalName),
   );
   if (existing && typeof existing !== "object") {
     // 旧形式（文字列だけ）の常備材料はオブジェクトに置き換える
     const idx = state.data.pantry.indexOf(existing);
     const item = {
       name: finalName,
-      matchName: finalMatch,
+      matchName: "",
       createdAt: String(r.createdAt || todayStr()),
       low: !!finalLow,
     };
@@ -1012,23 +1048,23 @@ function applyPantryLocal(name, matchName, low, res) {
   }
   if (existing && typeof existing === "object") {
     existing.name = finalName;
-    if (finalMatch) existing.matchName = finalMatch;
+    // 既存データの matchName は照合キーとして残す。新規保存では上書きしない。
     if (finalLow !== undefined) existing.low = finalLow;
     if (r.createdAt && !existing.createdAt) existing.createdAt = r.createdAt;
     return existing;
   }
   const item = {
     name: finalName,
-    matchName: finalMatch,
+    matchName: "",
     createdAt: String(r.createdAt || todayStr()),
     low: !!finalLow,
   };
   state.data.pantry.push(item);
   return item;
 }
-function applyDeletePantryLocal(name, matchName) {
+function applyDeletePantryLocal(name) {
   state.data.pantry = state.data.pantry.filter(
-    (item) => !isSamePantryItem(item, name, matchName),
+    (item) => !isSamePantryItem(item, name),
   );
 }
 function applyAliasesLocal(rows) {
@@ -1082,30 +1118,28 @@ async function apiDeletePlan(id) {
   return res;
 }
 
-// 常備材料の重複は「名前＋照合名」の組み合わせで判定する
-// （パスタ（1.6mm）とパスタ（1.8mm）は照合名が同じでも両方登録できる）
-function isSamePantryItem(item, name, matchName) {
-  return (
-    pantryItemName(item).trim() === String(name || "").trim() &&
-    resolveName(pantryMatchName(item)) === resolveName(matchName)
-  );
+// 常備材料の重複は材料名で判定する
+// （パスタ（1.6mm）とパスタ（1.8mm）は名前が違うため両方登録できる）
+function isSamePantryItem(item, name) {
+  return pantryItemName(item).trim() === String(name || "").trim();
 }
-async function apiSavePantry(name, matchName, low) {
+async function apiSavePantry(name, low) {
   assertEnvWritable();
-  const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
-    applyPantryLocal(name, match, low);
+    applyPantryLocal(name, low);
     saveMock();
     return { ok: true };
   }
-  const payload = { name, matchName: match };
+  // matchName列は既存シート互換のため残すが、新規保存では空にする。
+  // 空で送ると既存行の旧matchNameも消えず、名前で既存行を更新できる。
+  const payload = { name, matchName: "" };
   if (low !== undefined) payload.low = !!low;
   const res = await gasPost("savePantry", payload);
-  applyPantryLocal(name, match, low, res);
+  applyPantryLocal(name, low, res);
   return res;
 }
-async function apiSetPantryLow(name, matchName, low) {
-  return apiSavePantry(name, matchName, !!low);
+async function apiSetPantryLow(name, low) {
+  return apiSavePantry(name, !!low);
 }
 async function apiSaveSettings(settings) {
   assertEnvWritable();
@@ -1135,12 +1169,12 @@ async function loadShoppingFolders() {
   state.folderOptions = res.folders || [];
   return state.folderOptions;
 }
-async function apiSendPantryLow(name, matchName) {
+async function apiSendPantryLow(name) {
   assertEnvWritable();
   const settings = state.data.settings || {};
   const payload = {
     name,
-    matchName: matchName || "",
+    matchName: "",
     folderId: settings.pantryFolderId || "",
     folderName: settings.pantryFolderName || "",
   };
@@ -1155,16 +1189,16 @@ async function apiSendPantryLow(name, matchName) {
   }
   return gasPost("sendPantryLow", payload);
 }
-async function apiDeletePantry(name, matchName) {
+async function apiDeletePantry(name) {
   assertEnvWritable();
-  const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
-    applyDeletePantryLocal(name, match);
+    applyDeletePantryLocal(name);
     saveMock();
     return { ok: true };
   }
-  const res = await gasPost("deletePantry", { name, matchName: match });
-  applyDeletePantryLocal(name, match);
+  // matchNameを空で送ると、旧matchNameが違う既存行も名前で削除できる
+  const res = await gasPost("deletePantry", { name, matchName: "" });
+  applyDeletePantryLocal(name);
   return res;
 }
 // 表記ゆれ項目を全件置き換えで保存する。
@@ -1197,12 +1231,21 @@ function cookedStats(recipeId) {
 function pantryItemName(item) {
   return typeof item === "string" ? item : (item && item.name) || "";
 }
-// 常備材料の照合名。未設定（旧データ）は名前から自動導出する
-// （括弧書き除去＋代表表記。例: パスタ（1.6mm）→パスタ）
-function pantryMatchName(item) {
-  if (item && typeof item === "object" && String(item.matchName || "").trim())
-    return String(item.matchName).trim();
-  return deriveMatchName(pantryItemName(item));
+// 旧データにだけ残る照合名。画面には出さず、新規保存でも使わないが、
+// 材料名と違う値が入っている既存行の照合が壊れないようキーとして残す。
+function pantryLegacyMatchName(item) {
+  if (!item || typeof item !== "object") return "";
+  const legacy = String(item.matchName || "").trim();
+  return legacy && normalizeName(legacy) !== normalizeName(pantryItemName(item))
+    ? legacy
+    : "";
+}
+// 常備材料の照合キー。基本は材料名そのもの（表記ゆれ・括弧書きは
+// namesMatch / resolveName 側で処理する）で、旧照合名があれば追加する。
+function pantryMatchKeys(item) {
+  const name = pantryItemName(item).trim();
+  const legacy = pantryLegacyMatchName(item);
+  return [name, legacy].filter(Boolean);
 }
 function pantryNames() {
   return (state.data.pantry || []).map(pantryItemName).filter(Boolean);
@@ -1213,44 +1256,43 @@ function isPantryLow(item) {
   const v = item.low;
   return v === true || v === 1 || v === "TRUE" || v === "true" || v === "low";
 }
-// 常備材料を一意に指すキー（表示名＋照合名。パスタ（1.6mm）と
-// パスタ（1.8mm）のように照合名が同じでも区別できる）
-function pantryKey(name, matchName) {
-  return `${String(name || "").trim()}\u0000${String(matchName || "").trim()}`;
+// 常備材料を一意に指すキー（材料名。パスタ（1.6mm）と
+// パスタ（1.8mm）のように名前が違えば区別できる）
+function pantryKey(name) {
+  return String(name || "").trim();
 }
 // 補充先フォルダ選択待ちのアイテム一覧。旧形式（単体）でも読める
 function pantryPromptItems(prompt) {
   if (!prompt) return [];
-  if (Array.isArray(prompt.items) && prompt.items.length) return prompt.items;
-  return prompt.name
-    ? [{ name: prompt.name, matchName: prompt.matchName || "" }]
-    : [];
+  if (Array.isArray(prompt.items) && prompt.items.length)
+    return prompt.items
+      .filter((item) => item && item.name)
+      .map((item) => ({ name: item.name }));
+  return prompt.name ? [{ name: prompt.name }] : [];
 }
 function setPantryFolderPromptItems(items) {
   const unique = [];
   (items || []).forEach((item) => {
     if (!item || !item.name) return;
-    const key = pantryKey(item.name, item.matchName);
-    if (!unique.some((i) => pantryKey(i.name, i.matchName) === key))
-      unique.push({ name: item.name, matchName: item.matchName || "" });
+    const key = pantryKey(item.name);
+    if (!unique.some((i) => pantryKey(i.name) === key))
+      unique.push({ name: item.name });
   });
   state.pantryFolderPrompt = unique.length
-    ? { name: unique[0].name, matchName: unique[0].matchName, items: unique }
+    ? { name: unique[0].name, items: unique }
     : null;
   return state.pantryFolderPrompt;
 }
-function addToPantryFolderPrompt(name, matchName) {
+function addToPantryFolderPrompt(name) {
   return setPantryFolderPromptItems([
     ...pantryPromptItems(state.pantryFolderPrompt),
-    { name, matchName },
+    { name },
   ]);
 }
-function removeFromPantryFolderPrompt(name, matchName) {
+function removeFromPantryFolderPrompt(name) {
   const before = pantryPromptItems(state.pantryFolderPrompt);
-  const key = pantryKey(name, matchName);
-  const after = before.filter(
-    (item) => pantryKey(item.name, item.matchName) !== key,
-  );
+  const key = pantryKey(name);
+  const after = before.filter((item) => pantryKey(item.name) !== key);
   setPantryFolderPromptItems(after);
   return after.length !== before.length;
 }
@@ -1259,12 +1301,23 @@ function removeFromPantryFolderPrompt(name, matchName) {
 function prunePantryFolderPrompt() {
   const items = pantryPromptItems(state.pantryFolderPrompt).filter((promptItem) =>
     (state.data.pantry || []).some(
-      (item) =>
-        isSamePantryItem(item, promptItem.name, promptItem.matchName) &&
-        isPantryLow(item),
+      (item) => isSamePantryItem(item, promptItem.name) && isPantryLow(item),
     ),
   );
   return setPantryFolderPromptItems(items);
+}
+// 常備材料1件と材料名の一致の種類。材料名そのもので判定し、
+// 一致しなければ旧照合名でも判定する（既存データ配慮）。
+// 材料名で親子一致している場合は、旧照合名で同項目一致になっても
+// hierarchical のままにする（例: 常備「パスタ（1.6mm）」・旧照合名「パスタ」・
+// 材料「パスタ」は「常備※」で中身が見える形を維持する）。
+function pantryItemMatchType(item, ingredientName) {
+  const ingredientKey = resolveName(ingredientName);
+  for (const key of pantryMatchKeys(item)) {
+    if (!namesMatch(key, ingredientName)) continue;
+    return resolveName(key) === ingredientKey ? "exact" : "hierarchical";
+  }
+  return "";
 }
 // 材料に一致した常備材料を、同じ項目での一致（exact）と
 // 親子関係での一致（hierarchical）に分けて返す。
@@ -1276,14 +1329,12 @@ function matchedPantryInfo(name, pantryItems) {
   const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
   const exact = [];
   const hierarchical = [];
-  const ingredientKey = resolveName(name);
   items.forEach((item) => {
-    const matchName = pantryMatchName(item);
-    if (!namesMatch(matchName, name)) return;
+    const type = pantryItemMatchType(item, name);
+    if (!type) return;
     const displayName = pantryItemName(item);
     if (!displayName) return;
-    const list =
-      resolveName(matchName) === ingredientKey ? exact : hierarchical;
+    const list = type === "exact" ? exact : hierarchical;
     if (!list.includes(displayName)) list.push(displayName);
   });
   return { exact, hierarchical };
@@ -1340,8 +1391,6 @@ function allIngredientNames() {
   (state.data.pantry || []).forEach((item) => {
     const name = pantryItemName(item);
     if (name) names.add(name);
-    const match = pantryMatchName(item);
-    if (match) names.add(match);
   });
   return [...names].sort();
 }
@@ -2124,17 +2173,16 @@ function calcMissing(recipe, pantryItems) {
   const ingredients = recipe.ingredients || [];
   const mains = ingredients.filter((i) => i.kind === "main");
   const subs = ingredients.filter((i) => i.kind === "sub");
-  // 常備側は照合名（無ければ括弧除去＋代表表記）、レシピ側も括弧除去＋代表表記で比べる
-  const pantryMatchNames = (pantryItems || []).map((item) =>
-    pantryMatchName(item),
-  );
+  // 常備側は材料名そのもの（旧照合名があれば追加キー）で比べる。
+  // 表記ゆれ・括弧書きの処理は namesMatch 側で行う。
+  const items = pantryItems || [];
   const missing = [];
   let matched = 0;
   mains.forEach((main) => {
-    const okMain = pantryMatchNames.some((h) => namesMatch(h, main.name));
+    const okMain = items.some((item) => pantryItemMatchType(item, main.name));
     const okSub = subs
       .filter((sub) => sub.subForId === main.id)
-      .some((sub) => pantryMatchNames.some((h) => namesMatch(h, sub.name)));
+      .some((sub) => items.some((item) => pantryItemMatchType(item, sub.name)));
     if (okMain || okSub) matched += 1;
     else missing.push(main);
   });
@@ -2884,16 +2932,11 @@ function renderPantry() {
     ? items
         .map((item, idx) => {
           const name = pantryItemName(item);
-          const match = pantryMatchName(item);
           const low = isPantryLow(item);
-          const matchNote =
-            match && match !== name
-              ? `<span class="pantry-match">照合：${esc(match)}</span>`
-              : "";
           const lowLabel = low
             ? '<span class="pantry-low-label">なくなりそう</span>'
             : "";
-          const pending = state.pantryLowPending.has(pantryKey(name, match));
+          const pending = state.pantryLowPending.has(pantryKey(name));
           const toggleLabel = pending
             ? `${name}を処理中`
             : low
@@ -2902,7 +2945,7 @@ function renderPantry() {
           const lowIcon = pending
             ? '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>'
             : '<i class="fa-solid fa-cart-plus" aria-hidden="true"></i>';
-          return `<span class="chip static${low ? " is-low" : ""}${pending ? " is-pending" : ""}" aria-busy="${pending}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-low" data-pantry-low="${idx}" aria-label="${esc(toggleLabel)}" aria-pressed="${low}" aria-busy="${pending}" title="${esc(toggleLabel)}" ${pending ? "disabled" : ""} style="border:none;background:none;cursor:pointer">${lowIcon}</button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" ${pending ? "disabled" : ""} style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
+          return `<span class="chip static${low ? " is-low" : ""}${pending ? " is-pending" : ""}" aria-busy="${pending}">${esc(name)}${lowLabel}<button type="button" class="chip-low" data-pantry-low="${idx}" aria-label="${esc(toggleLabel)}" aria-pressed="${low}" aria-busy="${pending}" title="${esc(toggleLabel)}" ${pending ? "disabled" : ""} style="border:none;background:none;cursor:pointer">${lowIcon}</button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" ${pending ? "disabled" : ""} style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
         })
         .join("")
     : '<span class="muted">未登録</span>';
@@ -2911,13 +2954,12 @@ function renderPantry() {
       const item = (state.data.pantry || [])[Number(el.dataset.pantryRemove)];
       if (!item) return;
       const name = pantryItemName(item);
-      const matchName = pantryMatchName(item);
-      if (state.pantryLowPending.has(pantryKey(name, matchName))) return;
+      if (state.pantryLowPending.has(pantryKey(name))) return;
       try {
-        await apiDeletePantry(name, matchName);
-        removeFromPantryFolderPrompt(name, matchName);
+        await apiDeletePantry(name);
+        removeFromPantryFolderPrompt(name);
         state.pantrySendErrors = state.pantrySendErrors.filter(
-          (e) => !(e.name === name && e.matchName === matchName),
+          (e) => e.name !== name,
         );
         renderAll();
         showStatus("削除しました");
@@ -3023,10 +3065,10 @@ function renderPantryLowMsg() {
     el.addEventListener("click", async () => {
       const e = state.pantrySendErrors[Number(el.dataset.pantryResend)];
       if (!e) return;
-      const key = pantryKey(e.name, e.matchName);
+      const key = pantryKey(e.name);
       if (state.pantryLowPending.has(key)) return;
       if (!(state.data.settings || {}).pantryFolderId) {
-        addToPantryFolderPrompt(e.name, e.matchName);
+        addToPantryFolderPrompt(e.name);
         renderPantry();
         await refreshPantryFolderOptions();
         renderPantry();
@@ -3035,7 +3077,7 @@ function renderPantryLowMsg() {
       state.pantryLowPending.add(key);
       renderPantry();
       try {
-        await sendPantryLowWithFeedback(e.name, e.matchName, {
+        await sendPantryLowWithFeedback(e.name, {
           deferRender: true,
         });
       } finally {
@@ -3046,13 +3088,13 @@ function renderPantryLowMsg() {
   });
 }
 
-async function sendPantryLowWithFeedback(name, matchName, options) {
+async function sendPantryLowWithFeedback(name, options) {
   const opts = options || {};
   const settings = state.data.settings || {};
   try {
-    const res = await apiSendPantryLow(name, matchName);
+    const res = await apiSendPantryLow(name);
     state.pantrySendErrors = state.pantrySendErrors.filter(
-      (e) => !(e.name === name && e.matchName === matchName),
+      (e) => e.name !== name,
     );
     if (res.preview) {
       state.pantryLowMsg = res.devGuard
@@ -3068,9 +3110,9 @@ async function sendPantryLowWithFeedback(name, matchName, options) {
   } catch (err) {
     state.pantryLowMsg = "";
     state.pantrySendErrors = state.pantrySendErrors.filter(
-      (e) => !(e.name === name && e.matchName === matchName),
+      (e) => e.name !== name,
     );
-    state.pantrySendErrors.push({ name, matchName, message: err.message });
+    state.pantrySendErrors.push({ name, message: err.message });
     if (!opts.deferRender) renderPantry();
     return { ok: false, error: err };
   }
@@ -3080,14 +3122,14 @@ async function sendPantryLowWithFeedback(name, matchName, options) {
 async function sendPantryLowItemsWithFeedback(items) {
   const results = [];
   for (const item of items) {
-    const key = pantryKey(item.name, item.matchName);
+    const key = pantryKey(item.name);
     if (state.pantryLowPending.has(key)) continue;
     state.pantryLowPending.add(key);
     renderPantry();
     try {
       results.push({
         item,
-        ...(await sendPantryLowWithFeedback(item.name, item.matchName, {
+        ...(await sendPantryLowWithFeedback(item.name, {
           deferRender: true,
         })),
       });
@@ -3110,30 +3152,29 @@ async function togglePantryLow(idx) {
   const item = (state.data.pantry || [])[idx];
   if (!item) return;
   const name = pantryItemName(item);
-  const matchName = pantryMatchName(item);
-  const key = pantryKey(name, matchName);
+  const key = pantryKey(name);
   if (state.pantryLowPending.has(key)) return;
   const oldLow = isPantryLow(item);
   const newLow = !oldLow;
   const wasInPrompt = pantryPromptItems(state.pantryFolderPrompt).some(
-    (promptItem) => pantryKey(promptItem.name, promptItem.matchName) === key,
+    (promptItem) => pantryKey(promptItem.name) === key,
   );
 
   // 押した瞬間に見た目を切り替える（楽観的更新）。
   // 「十分」に戻す場合は、補充先選択プロンプトもその場で消す。
   state.pantryLowPending.add(key);
-  applyPantryLocal(name, matchName, newLow);
-  if (!newLow) removeFromPantryFolderPrompt(name, matchName);
+  applyPantryLocal(name, newLow);
+  if (!newLow) removeFromPantryFolderPrompt(name);
   state.pantryLowMsg = "";
   renderAll();
 
   try {
-    await apiSetPantryLow(name, matchName, newLow);
+    await apiSetPantryLow(name, newLow);
   } catch (err) {
     // 失敗したら見た目とプロンプトを元に戻す
-    applyPantryLocal(name, matchName, oldLow);
+    applyPantryLocal(name, oldLow);
     if (state.isMock) saveMock();
-    if (!newLow && wasInPrompt) addToPantryFolderPrompt(name, matchName);
+    if (!newLow && wasInPrompt) addToPantryFolderPrompt(name);
     state.pantryLowPending.delete(key);
     renderAll();
     alert("エラー: " + err.message);
@@ -3144,14 +3185,14 @@ async function togglePantryLow(idx) {
     // 「十分」に戻してもshopping-memo側のアイテムは消さず、通知も表示しない
     state.pantryLowMsg = "";
     state.pantrySendErrors = state.pantrySendErrors.filter(
-      (e) => !(e.name === name && e.matchName === matchName),
+      (e) => e.name !== name,
     );
     state.pantryLowPending.delete(key);
     renderAll();
     return;
   }
   if (!(state.data.settings || {}).pantryFolderId) {
-    addToPantryFolderPrompt(name, matchName);
+    addToPantryFolderPrompt(name);
     state.pantryLowMsg = "";
     state.pantryLowPending.delete(key);
     renderAll();
@@ -3160,7 +3201,7 @@ async function togglePantryLow(idx) {
     return;
   }
   try {
-    await sendPantryLowWithFeedback(name, matchName, { deferRender: true });
+    await sendPantryLowWithFeedback(name, { deferRender: true });
   } finally {
     state.pantryLowPending.delete(key);
     renderAll();
@@ -3177,44 +3218,20 @@ async function refreshPantryFolderOptions() {
   renderPantryFolderSetting();
 }
 
-// 名前入力に合わせて照合名を自動提案する（手で直したら上書きしない）
-function syncPantryMatchSuggestion() {
-  const input = $("pantry-input");
-  const matchInput = $("pantry-match-input");
-  if (!input || !matchInput) return;
-  if (!input.value.trim()) {
-    matchInput.value = "";
-    delete matchInput.dataset.touched;
-    return;
-  }
-  if (matchInput.dataset.touched) return;
-  matchInput.value = deriveMatchName(input.value);
-}
 async function addPantryItem() {
   const input = $("pantry-input");
-  const matchInput = $("pantry-match-input");
-  // 表示名は入力のまま保持する（パスタ（1.6mm）のように細かく書ける）
+  // 材料名は入力のまま保持する（パスタ（1.6mm）のように細かく書ける）。
+  // 表記ゆれ・親子関係は表記ゆれタブで管理する。
   const name = input.value.trim();
   if (!name) return;
-  const matchName =
-    (matchInput && matchInput.value.trim()) || deriveMatchName(name);
-  if (
-    (state.data.pantry || []).some((item) =>
-      isSamePantryItem(item, name, matchName),
-    )
-  ) {
+  if ((state.data.pantry || []).some((item) => isSamePantryItem(item, name))) {
     $("pantry-msg").textContent = `「${name}」は登録済みです。`;
     return;
   }
   try {
-    await apiSavePantry(name, matchName);
+    await apiSavePantry(name);
     input.value = "";
-    if (matchInput) {
-      matchInput.value = "";
-      delete matchInput.dataset.touched;
-    }
-    $("pantry-msg").textContent =
-      `「${name}」を登録しました。`;
+    $("pantry-msg").textContent = `「${name}」を登録しました。`;
     renderAll();
   } catch (err) {
     alert("エラー: " + err.message);
@@ -3286,18 +3303,149 @@ function aliasTreeEntries(rows) {
   rows.forEach((row) => walk(row, 0));
   return entries;
 }
-function renderAliasParentOptions() {
-  const list = $("alias-parents");
-  if (!list) return;
-  const editing = state.aliasEditingCanonical;
-  const excluded = editing
-    ? aliasDescendantKeys(state.data.aliases, editing)
-    : new Set();
-  if (editing) excluded.add(normalizeName(editing));
-  list.innerHTML = aliasTreeEntries(state.data.aliases || [])
-    .filter(({ row }) => !excluded.has(normalizeName(row.canonical)))
-    .map(({ row }) => `<option value="${esc(row.canonical)}"></option>`)
+// 親入力の候補リスト。入力途中の文字列で既存項目を検索して表示する。
+function closeAliasParentSuggestions() {
+  state.aliasParentSuggestions = [];
+  state.aliasParentActiveIndex = -1;
+  const input = typeof document !== "undefined" ? $("alias-parent") : null;
+  const box =
+    typeof document !== "undefined" ? $("alias-parent-suggestions") : null;
+  if (box) {
+    box.hidden = true;
+    box.innerHTML = "";
+  }
+  if (input) {
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+}
+function setAliasParentActiveIndex(index) {
+  const candidates = state.aliasParentSuggestions || [];
+  state.aliasParentActiveIndex = candidates.length
+    ? Math.max(0, Math.min(index, candidates.length - 1))
+    : -1;
+  const input = $("alias-parent");
+  const box = $("alias-parent-suggestions");
+  if (!input || !box) return;
+  box.querySelectorAll(".alias-parent-option").forEach((el, idx) => {
+    const active = idx === state.aliasParentActiveIndex;
+    el.classList.toggle("is-active", active);
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) el.scrollIntoView({ block: "nearest" });
+  });
+  if (state.aliasParentActiveIndex >= 0)
+    input.setAttribute(
+      "aria-activedescendant",
+      `alias-parent-option-${state.aliasParentActiveIndex}`,
+    );
+  else input.removeAttribute("aria-activedescendant");
+}
+function selectAliasParentSuggestion(index) {
+  const candidate = (state.aliasParentSuggestions || [])[index];
+  const input = $("alias-parent");
+  if (!candidate || !input) return;
+  input.value = candidate.canonical;
+  closeAliasParentSuggestions();
+  input.focus();
+}
+function renderAliasParentSuggestions() {
+  const input = typeof document !== "undefined" ? $("alias-parent") : null;
+  const box =
+    typeof document !== "undefined" ? $("alias-parent-suggestions") : null;
+  if (!input || !box) return;
+  const candidates = aliasParentCandidates(
+    input.value,
+    state.data.aliases,
+    state.aliasEditingCanonical,
+    state.aliasFormNames,
+  );
+  state.aliasParentSuggestions = candidates;
+  if (
+    state.aliasParentActiveIndex >= candidates.length ||
+    state.aliasParentActiveIndex < -1
+  )
+    state.aliasParentActiveIndex = -1;
+  if (!candidates.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  box.innerHTML = candidates
+    .map((candidate, idx) => {
+      const meta = [];
+      if (candidate.matchedName !== candidate.canonical)
+        meta.push(`別名：${candidate.matchedName}`);
+      else if (candidate.aliases.length)
+        meta.push(candidate.aliases.join("＝"));
+      if (candidate.parent) meta.push(`親：${candidate.parent}`);
+      return `<button type="button" class="alias-parent-option${idx === state.aliasParentActiveIndex ? " is-active" : ""}" id="alias-parent-option-${idx}" role="option" aria-selected="${idx === state.aliasParentActiveIndex}" data-alias-parent-option="${idx}">
+        <span class="alias-parent-option-main">
+          <span class="alias-parent-option-name">${esc(candidate.canonical)}</span>
+          <span class="alias-parent-option-category">${esc(candidate.category)}</span>
+        </span>
+        ${meta.length ? `<span class="alias-parent-option-meta">${esc(meta.join("・"))}</span>` : ""}
+      </button>`;
+    })
     .join("");
+  box.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  if (state.aliasParentActiveIndex >= 0)
+    input.setAttribute(
+      "aria-activedescendant",
+      `alias-parent-option-${state.aliasParentActiveIndex}`,
+    );
+  else input.removeAttribute("aria-activedescendant");
+  box.querySelectorAll("[data-alias-parent-option]").forEach((el) => {
+    const idx = Number(el.dataset.aliasParentOption);
+    // blurより先に拾い、入力欄へフォーカスを残したまま選ぶ
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      selectAliasParentSuggestion(idx);
+    });
+    el.addEventListener("mouseenter", () => setAliasParentActiveIndex(idx));
+  });
+}
+function bindAliasParentInput() {
+  const input = $("alias-parent");
+  if (!input) return;
+  input.addEventListener("focus", renderAliasParentSuggestions);
+  input.addEventListener("click", renderAliasParentSuggestions);
+  input.addEventListener("input", () => {
+    state.aliasParentActiveIndex = -1;
+    renderAliasParentSuggestions();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    const box = $("alias-parent-suggestions");
+    const open = box && !box.hidden && state.aliasParentSuggestions.length;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!open) renderAliasParentSuggestions();
+      setAliasParentActiveIndex(state.aliasParentActiveIndex + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) renderAliasParentSuggestions();
+      setAliasParentActiveIndex(
+        state.aliasParentActiveIndex < 0
+          ? state.aliasParentSuggestions.length - 1
+          : state.aliasParentActiveIndex - 1,
+      );
+    } else if (e.key === "Enter" && open && state.aliasParentActiveIndex >= 0) {
+      e.preventDefault();
+      selectAliasParentSuggestion(state.aliasParentActiveIndex);
+    } else if (e.key === "Escape" && open) {
+      e.preventDefault();
+      closeAliasParentSuggestions();
+    } else if (e.key === "Tab") {
+      closeAliasParentSuggestions();
+    }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".alias-parent-combo"))
+      closeAliasParentSuggestions();
+  });
 }
 function renderAliases() {
   const box = typeof document !== "undefined" ? $("alias-list") : null;
@@ -3315,7 +3463,8 @@ function renderAliases() {
   $("alias-categories").innerHTML = categoryOptions
     .map((c) => `<option value="${esc(c)}"></option>`)
     .join("");
-  renderAliasParentOptions();
+  if (document.activeElement === $("alias-parent"))
+    renderAliasParentSuggestions();
 
   const query = normalizeName(($("alias-search") || {}).value || "");
   let visible = rows;
@@ -3405,6 +3554,8 @@ function renderAliasNameChips() {
         </span>`,
     )
     .join("");
+  if (document.activeElement === $("alias-parent"))
+    renderAliasParentSuggestions();
   box.querySelectorAll("[data-alias-chip-remove]").forEach((el) => {
     el.addEventListener("click", () => {
       state.aliasFormNames.splice(Number(el.dataset.aliasChipRemove), 1);
@@ -3431,8 +3582,8 @@ function resetAliasForm() {
   renderAliasNameChips();
   $("alias-name-input").value = "";
   $("alias-category").value = "";
-  renderAliasParentOptions();
   $("alias-parent").value = "";
+  closeAliasParentSuggestions();
   $("alias-save").innerHTML =
     '<i class="fa-solid fa-plus" aria-hidden="true"></i>追加';
   $("alias-cancel").hidden = true;
@@ -3447,8 +3598,8 @@ function startEditAlias(canonical) {
   renderAliasNameChips();
   $("alias-name-input").value = "";
   $("alias-category").value = row.category || "";
-  renderAliasParentOptions();
   $("alias-parent").value = row.parent || "";
+  closeAliasParentSuggestions();
   $("alias-save").innerHTML =
     '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>保存';
   $("alias-cancel").hidden = false;
@@ -3695,18 +3846,12 @@ function init() {
   );
 
   $("pantry-add").addEventListener("click", addPantryItem);
-  $("pantry-input").addEventListener("input", syncPantryMatchSuggestion);
-  $("pantry-match-input").addEventListener("input", (e) => {
-    e.target.dataset.touched = "1";
+  $("pantry-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      addPantryItem();
+    }
   });
-  ["pantry-input", "pantry-match-input"].forEach((id) =>
-    $(id).addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        addPantryItem();
-      }
-    }),
-  );
 
   preventEnterSubmit($("alias-form"));
   $("alias-form").addEventListener("submit", submitAliasForm);
@@ -3732,6 +3877,7 @@ function init() {
     resetAliasForm();
     $("alias-msg").textContent = "";
   });
+  bindAliasParentInput();
   $("alias-search").addEventListener("input", renderAliases);
   $("alias-delete-all").addEventListener("click", deleteAllAliases);
 
@@ -3993,10 +4139,11 @@ if (typeof module !== "undefined" && module.exports) {
     resolveName,
     namesMatch,
     calcMissing,
-    canonicalName,
     stripParenthetical,
-    deriveMatchName,
-    pantryMatchName,
+    pantryLegacyMatchName,
+    pantryMatchKeys,
+    pantryItemMatchType,
+    aliasParentCandidates,
     isSamePantryItem,
     isPantryIngredient,
     matchedPantryNames,

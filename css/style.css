@@ -493,8 +493,7 @@ legend {
   padding: 0.05rem 0.55rem;
 }
 
-/* 常備材料の追加は2段組み。1段目に材料名、2段目に照合名と追加ボタン。
-   材料名と照合名は同じ列に入れて、枠の横幅を揃える */
+/* 常備材料の追加は材料名と追加ボタンだけの1行 */
 .pantry-input-row {
   display: grid;
   grid-template-columns: minmax(0, 22rem) auto;
@@ -504,28 +503,13 @@ legend {
 .pantry-input-row input {
   min-width: 0;
 }
-#pantry-input {
-  grid-column: 1;
-  grid-row: 1;
-}
-#pantry-match-input {
-  grid-column: 1;
-  grid-row: 2;
-}
 .pantry-input-row .btn {
-  grid-column: 2;
-  grid-row: 2;
   padding: 0.5rem 0.8rem;
 }
 @media (max-width: 640px) {
   .pantry-input-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-}
-.pantry-match {
-  opacity: 0.65;
-  font-size: 0.85em;
-  margin-left: 0.35rem;
 }
 .pantry-result {
   background: var(--surface);
@@ -1295,6 +1279,66 @@ pre.preview {
 }
 .alias-form-row .field {
   min-width: 0;
+}
+.alias-parent-combo {
+  position: relative;
+}
+.alias-parent-suggestions {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  width: min(22rem, calc(100vw - 3rem));
+  min-width: 100%;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 0.6rem 1.4rem rgba(51, 48, 43, 0.16);
+}
+.alias-parent-suggestions[hidden] {
+  display: none;
+}
+.alias-parent-option {
+  display: block;
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  font: inherit;
+}
+.alias-parent-option:first-child {
+  border-top: none;
+}
+.alias-parent-option:hover,
+.alias-parent-option.is-active {
+  background: #f6ecdd;
+}
+.alias-parent-option-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.alias-parent-option-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.alias-parent-option-category {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.alias-parent-option-meta {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
 }
 #alias-search {
   margin-top: 0.4rem;
