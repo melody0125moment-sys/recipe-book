@@ -294,6 +294,15 @@ legend {
   color: #b8860b;
   opacity: 1;
 }
+.chip.is-pending {
+  opacity: 0.75;
+}
+.chip.is-pending .chip-low {
+  opacity: 1;
+}
+.chip button:disabled {
+  cursor: wait !important;
+}
 .pantry-low-label {
   margin-left: 0.35rem;
   font-size: 0.78em;

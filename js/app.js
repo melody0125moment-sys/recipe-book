@@ -472,6 +472,7 @@ const state = {
   pantryLowMsg: "",
   pantrySendErrors: [],
   pantryFolderPrompt: null,
+  pantryLowPending: new Set(), // 処理中の常備材料（名前＋照合名のキー）
   filterTags: new Set(),
   calCursor: null, // Date（表示中の月）
   selectedDate: "",
@@ -678,6 +679,8 @@ async function loadData() {
     };
   }
   buildAliasMap(state.data.aliases);
+  state.pantryLowPending.clear();
+  prunePantryFolderPrompt();
   renderAll();
 }
 
@@ -948,6 +951,59 @@ function isPantryLow(item) {
   if (!item || typeof item !== "object") return false;
   const v = item.low;
   return v === true || v === 1 || v === "TRUE" || v === "true" || v === "low";
+}
+// 常備材料を一意に指すキー（表示名＋照合名。パスタ（1.6mm）と
+// パスタ（1.8mm）のように照合名が同じでも区別できる）
+function pantryKey(name, matchName) {
+  return `${String(name || "").trim()}\u0000${String(matchName || "").trim()}`;
+}
+// 補充先フォルダ選択待ちのアイテム一覧。旧形式（単体）でも読める
+function pantryPromptItems(prompt) {
+  if (!prompt) return [];
+  if (Array.isArray(prompt.items) && prompt.items.length) return prompt.items;
+  return prompt.name
+    ? [{ name: prompt.name, matchName: prompt.matchName || "" }]
+    : [];
+}
+function setPantryFolderPromptItems(items) {
+  const unique = [];
+  (items || []).forEach((item) => {
+    if (!item || !item.name) return;
+    const key = pantryKey(item.name, item.matchName);
+    if (!unique.some((i) => pantryKey(i.name, i.matchName) === key))
+      unique.push({ name: item.name, matchName: item.matchName || "" });
+  });
+  state.pantryFolderPrompt = unique.length
+    ? { name: unique[0].name, matchName: unique[0].matchName, items: unique }
+    : null;
+  return state.pantryFolderPrompt;
+}
+function addToPantryFolderPrompt(name, matchName) {
+  return setPantryFolderPromptItems([
+    ...pantryPromptItems(state.pantryFolderPrompt),
+    { name, matchName },
+  ]);
+}
+function removeFromPantryFolderPrompt(name, matchName) {
+  const before = pantryPromptItems(state.pantryFolderPrompt);
+  const key = pantryKey(name, matchName);
+  const after = before.filter(
+    (item) => pantryKey(item.name, item.matchName) !== key,
+  );
+  setPantryFolderPromptItems(after);
+  return after.length !== before.length;
+}
+// 選択待ちの中に、もう「なくなりそう」でない（または削除された）
+// アイテムが残っていたら取り除く
+function prunePantryFolderPrompt() {
+  const items = pantryPromptItems(state.pantryFolderPrompt).filter((promptItem) =>
+    (state.data.pantry || []).some(
+      (item) =>
+        isSamePantryItem(item, promptItem.name, promptItem.matchName) &&
+        isPantryLow(item),
+    ),
+  );
+  return setPantryFolderPromptItems(items);
 }
 function isPantryIngredient(name, pantryItems) {
   const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
@@ -2305,10 +2361,16 @@ function renderPantry() {
           const lowLabel = low
             ? '<span class="pantry-low-label">なくなりそう</span>'
             : "";
-          const toggleLabel = low
-            ? `${name}を十分に戻す`
-            : `${name}を補充リストに入れる`;
-          return `<span class="chip static${low ? " is-low" : ""}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-low" data-pantry-low="${idx}" aria-label="${esc(toggleLabel)}" aria-pressed="${low}" title="${esc(toggleLabel)}" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-cart-plus" aria-hidden="true"></i></button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
+          const pending = state.pantryLowPending.has(pantryKey(name, match));
+          const toggleLabel = pending
+            ? `${name}を処理中`
+            : low
+              ? `${name}を十分に戻す`
+              : `${name}を補充リストに入れる`;
+          const lowIcon = pending
+            ? '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>'
+            : '<i class="fa-solid fa-cart-plus" aria-hidden="true"></i>';
+          return `<span class="chip static${low ? " is-low" : ""}${pending ? " is-pending" : ""}" aria-busy="${pending}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-low" data-pantry-low="${idx}" aria-label="${esc(toggleLabel)}" aria-pressed="${low}" aria-busy="${pending}" title="${esc(toggleLabel)}" ${pending ? "disabled" : ""} style="border:none;background:none;cursor:pointer">${lowIcon}</button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" ${pending ? "disabled" : ""} style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
         })
         .join("")
     : '<span class="muted">未登録</span>';
@@ -2316,10 +2378,14 @@ function renderPantry() {
     el.addEventListener("click", async () => {
       const item = (state.data.pantry || [])[Number(el.dataset.pantryRemove)];
       if (!item) return;
+      const name = pantryItemName(item);
+      const matchName = pantryMatchName(item);
+      if (state.pantryLowPending.has(pantryKey(name, matchName))) return;
       try {
-        await apiDeletePantry(pantryItemName(item), pantryMatchName(item));
+        await apiDeletePantry(name, matchName);
+        removeFromPantryFolderPrompt(name, matchName);
         state.pantrySendErrors = state.pantrySendErrors.filter(
-          (e) => e.name !== pantryItemName(item),
+          (e) => !(e.name === name && e.matchName === matchName),
         );
         renderAll();
         showStatus("削除しました");
@@ -2340,12 +2406,18 @@ function renderPantry() {
 function renderPantryLowMsg() {
   const box = $("pantry-low-msg");
   if (!box) return;
+  // 別アイテムの操作で描き直しても、選択途中の補充先を失わない
+  const previousSelect = $("pantry-prompt-folder");
+  const previousFolderId = previousSelect ? previousSelect.value : "";
+  prunePantryFolderPrompt();
   let html = "";
   if (state.pantryFolderPrompt) {
-    const { name } = state.pantryFolderPrompt;
+    const names = pantryPromptItems(state.pantryFolderPrompt)
+      .map((item) => `「${item.name}」`)
+      .join("・");
     const options = state.folderOptions || [];
     html += `<div class="pantry-low-box status-msg">
-      <p>「${esc(name)}」の補充先を選んでください。</p>
+      <p>${esc(names)}の補充先を選んでください。</p>
       <label class="field">補充先
         <select id="pantry-prompt-folder">
           <option value="">選んでください</option>
@@ -2369,6 +2441,13 @@ function renderPantryLowMsg() {
     </div>`;
   });
   box.innerHTML = html;
+  const promptSelect = $("pantry-prompt-folder");
+  if (
+    promptSelect &&
+    previousFolderId &&
+    [...promptSelect.options].some((o) => o.value === previousFolderId)
+  )
+    promptSelect.value = previousFolderId;
   const saveBtn = $("pantry-prompt-save");
   if (saveBtn) {
     saveBtn.addEventListener("click", async () => {
@@ -2381,16 +2460,20 @@ function renderPantryLowMsg() {
       const folderName =
         select.selectedOptions[0] &&
         select.selectedOptions[0].textContent.trim();
-      const prompt = state.pantryFolderPrompt;
+      saveBtn.disabled = true;
       try {
         await apiSaveSettings({
           pantryFolderId: folderId,
           pantryFolderName: folderName || "",
         });
+        // 保存中に「十分」へ戻されたアイテムは送らない
+        const items = pantryPromptItems(prunePantryFolderPrompt());
         state.pantryFolderPrompt = null;
         renderPantryFolderSetting();
-        if (prompt) await sendPantryLowWithFeedback(prompt.name, prompt.matchName);
+        if (items.length) await sendPantryLowItemsWithFeedback(items);
+        else renderPantry();
       } catch (err) {
+        saveBtn.disabled = false;
         alert("エラー: " + err.message);
       }
     });
@@ -2408,19 +2491,31 @@ function renderPantryLowMsg() {
     el.addEventListener("click", async () => {
       const e = state.pantrySendErrors[Number(el.dataset.pantryResend)];
       if (!e) return;
+      const key = pantryKey(e.name, e.matchName);
+      if (state.pantryLowPending.has(key)) return;
       if (!(state.data.settings || {}).pantryFolderId) {
-        state.pantryFolderPrompt = { name: e.name, matchName: e.matchName };
+        addToPantryFolderPrompt(e.name, e.matchName);
         renderPantry();
         await refreshPantryFolderOptions();
         renderPantry();
         return;
       }
-      await sendPantryLowWithFeedback(e.name, e.matchName);
+      state.pantryLowPending.add(key);
+      renderPantry();
+      try {
+        await sendPantryLowWithFeedback(e.name, e.matchName, {
+          deferRender: true,
+        });
+      } finally {
+        state.pantryLowPending.delete(key);
+        renderPantry();
+      }
     });
   });
 }
 
-async function sendPantryLowWithFeedback(name, matchName) {
+async function sendPantryLowWithFeedback(name, matchName, options) {
+  const opts = options || {};
   const settings = state.data.settings || {};
   try {
     const res = await apiSendPantryLow(name, matchName);
@@ -2436,14 +2531,47 @@ async function sendPantryLowWithFeedback(name, matchName) {
     } else {
       state.pantryLowMsg = `「${name}」を補充リストに入れました。`;
     }
+    if (!opts.deferRender) renderPantry();
+    return { ok: true, res };
   } catch (err) {
     state.pantryLowMsg = "";
     state.pantrySendErrors = state.pantrySendErrors.filter(
       (e) => !(e.name === name && e.matchName === matchName),
     );
     state.pantrySendErrors.push({ name, matchName, message: err.message });
+    if (!opts.deferRender) renderPantry();
+    return { ok: false, error: err };
+  }
+}
+
+// 補充先選択待ちだった複数アイテムをまとめて送る
+async function sendPantryLowItemsWithFeedback(items) {
+  const results = [];
+  for (const item of items) {
+    const key = pantryKey(item.name, item.matchName);
+    if (state.pantryLowPending.has(key)) continue;
+    state.pantryLowPending.add(key);
+    renderPantry();
+    try {
+      results.push({
+        item,
+        ...(await sendPantryLowWithFeedback(item.name, item.matchName, {
+          deferRender: true,
+        })),
+      });
+    } finally {
+      state.pantryLowPending.delete(key);
+    }
+  }
+  const sent = results.filter((r) => r.ok && !r.res.preview);
+  if (sent.length > 1) {
+    const names = sent.map((r) => `「${r.item.name}」`).join("・");
+    state.pantryLowMsg = sent.every((r) => r.res.alreadyExists)
+      ? `${names}は補充リストにあります。`
+      : `${names}を補充リストに入れました。`;
   }
   renderPantry();
+  return results;
 }
 
 async function togglePantryLow(idx) {
@@ -2451,32 +2579,60 @@ async function togglePantryLow(idx) {
   if (!item) return;
   const name = pantryItemName(item);
   const matchName = pantryMatchName(item);
-  const newLow = !isPantryLow(item);
+  const key = pantryKey(name, matchName);
+  if (state.pantryLowPending.has(key)) return;
+  const oldLow = isPantryLow(item);
+  const newLow = !oldLow;
+  const wasInPrompt = pantryPromptItems(state.pantryFolderPrompt).some(
+    (promptItem) => pantryKey(promptItem.name, promptItem.matchName) === key,
+  );
+
+  // 押した瞬間に見た目を切り替える（楽観的更新）。
+  // 「十分」に戻す場合は、補充先選択プロンプトもその場で消す。
+  state.pantryLowPending.add(key);
+  applyPantryLocal(name, matchName, newLow);
+  if (!newLow) removeFromPantryFolderPrompt(name, matchName);
+  state.pantryLowMsg = "";
+  renderAll();
+
   try {
     await apiSetPantryLow(name, matchName, newLow);
   } catch (err) {
+    // 失敗したら見た目とプロンプトを元に戻す
+    applyPantryLocal(name, matchName, oldLow);
+    if (state.isMock) saveMock();
+    if (!newLow && wasInPrompt) addToPantryFolderPrompt(name, matchName);
+    state.pantryLowPending.delete(key);
+    renderAll();
     alert("エラー: " + err.message);
     return;
   }
-  renderAll();
+
   if (!newLow) {
     // 「十分」に戻してもshopping-memo側のアイテムは消さない
     state.pantryLowMsg = `「${name}」を十分に戻しました。shopping-memo側のアイテムは削除していません。`;
     state.pantrySendErrors = state.pantrySendErrors.filter(
       (e) => !(e.name === name && e.matchName === matchName),
     );
-    renderPantry();
+    state.pantryLowPending.delete(key);
+    renderAll();
     return;
   }
   if (!(state.data.settings || {}).pantryFolderId) {
-    state.pantryFolderPrompt = { name, matchName };
+    addToPantryFolderPrompt(name, matchName);
     state.pantryLowMsg = "";
-    renderPantry();
+    state.pantryLowPending.delete(key);
+    renderAll();
     await refreshPantryFolderOptions();
     renderPantry();
     return;
   }
-  await sendPantryLowWithFeedback(name, matchName);
+  try {
+    await sendPantryLowWithFeedback(name, matchName, { deferRender: true });
+  } finally {
+    state.pantryLowPending.delete(key);
+    renderAll();
+  }
 }
 
 async function refreshPantryFolderOptions() {
@@ -2860,11 +3016,14 @@ function init() {
         : "補充先を未設定に戻しました。";
       renderPantryFolderSetting();
       // フォルダ未設定で止まっていた「なくなりそう」があれば続けて送る
+      // （保存中に「十分」へ戻されたアイテムは送らない）
       if (folderId && state.pantryFolderPrompt) {
-        const prompt = state.pantryFolderPrompt;
+        const items = pantryPromptItems(prunePantryFolderPrompt());
         state.pantryFolderPrompt = null;
-        switchView("pantry");
-        await sendPantryLowWithFeedback(prompt.name, prompt.matchName);
+        if (items.length) {
+          switchView("pantry");
+          await sendPantryLowItemsWithFeedback(items);
+        }
       }
     } catch (err) {
       msg.textContent = "保存エラー: " + err.message;
@@ -2910,6 +3069,12 @@ if (typeof module !== "undefined" && module.exports) {
     isSamePantryItem,
     isPantryIngredient,
     isPantryLow,
+    pantryKey,
+    pantryPromptItems,
+    setPantryFolderPromptItems,
+    addToPantryFolderPrompt,
+    removeFromPantryFolderPrompt,
+    prunePantryFolderPrompt,
     isArumonoOk,
     mainIngredientSection,
     sortPlans,
