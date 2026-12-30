@@ -1447,19 +1447,6 @@ function bindPlanButtons(root, after) {
       }
     });
   });
-  root.querySelectorAll("[data-plan-cooked]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const plan = state.data.plans.find((p) => p.id === el.dataset.planCooked);
-      if (!plan) return;
-      try {
-        await apiSavePlan({ ...plan, status: "cooked" });
-        renderAll();
-        if (after) after();
-      } catch (err) {
-        alert("エラー: " + err.message);
-      }
-    });
-  });
   root.querySelectorAll("[data-plan-delete]").forEach((el) => {
     el.addEventListener("click", async () => {
       if (!confirm("この記録を削除しますか？")) return;
@@ -2051,7 +2038,7 @@ function renderDayPanel() {
           return `<div class="day-entry day-panel-entry">
         <div class="day-entry-head">
           <strong class="day-entry-title">${esc(recipe ? recipe.title : "(削除済み)")}</strong>
-          <span class="muted day-entry-status">${p.status === "cooked" ? "作った" : "作る予定"}</span>
+          <select class="plan-status-select day-entry-status-select" data-plan-status="${esc(p.id)}" aria-label="作る予定／作ったを変更">${planStatusOptionsHtml(p.status)}</select>
         </div>
         <div class="day-entry-controls">
           <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
@@ -2059,7 +2046,6 @@ function renderDayPanel() {
           ${recipe ? `<button class="btn btn-small" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
         </div>
         <div class="day-entry-actions">
-          ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
           ${p.status === "planned" && recipe ? `<button class="btn btn-small" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>` : ""}
           <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
         </div>
@@ -2705,8 +2691,8 @@ async function togglePantryLow(idx) {
   }
 
   if (!newLow) {
-    // 「十分」に戻してもshopping-memo側のアイテムは消さない
-    state.pantryLowMsg = `「${name}」を十分に戻しました。shopping-memo側のアイテムは削除していません。`;
+    // 「十分」に戻してもshopping-memo側のアイテムは消さず、通知も表示しない
+    state.pantryLowMsg = "";
     state.pantrySendErrors = state.pantrySendErrors.filter(
       (e) => !(e.name === name && e.matchName === matchName),
     );

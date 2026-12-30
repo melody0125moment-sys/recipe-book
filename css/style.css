@@ -707,27 +707,28 @@ legend {
   max-width: 100%;
 }
 /* カレンダーのその日の詳細は段組みにする。
-   1行目: レシピ名とステータス / 2行目: 時間帯・日付・詳細 /
-   3行目: 作った・買い物へ・削除。タイトルが縦に折れないよう
+   1行目: レシピ名とステータスのプルダウン / 2行目: 時間帯・日付・詳細 /
+   3行目: 買い物へ・削除。タイトルが縦に折れないよう
    overflow-wrap: anywhere はタイトルには付けない */
 .day-panel-entry {
   display: block;
 }
 .day-entry-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0.25rem 0.7rem;
   min-width: 0;
 }
 .day-entry-title {
+  flex: 1 1 8rem;
   min-width: 0;
   overflow-wrap: normal;
   word-break: normal;
 }
-.day-entry-status {
+.day-entry-status-select {
   flex: none;
-  white-space: nowrap;
+  margin-left: auto;
 }
 .day-entry-controls {
   display: grid;
