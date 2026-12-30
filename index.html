@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Recipe Book</title>
+    <meta name="theme-color" content="#b4552d" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon.svg" />
+    <link rel="stylesheet" href="css/style.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="title-wrap">
+          <h1>Recipe Book</h1>
+          <span id="env-badge" class="env-badge">開発</span>
+          <span id="mode-badge" class="mode-badge" hidden>サンプル</span>
+        </div>
+        <button id="btn-add" class="btn btn-primary" type="button">
+          ＋ レシピ登録
+        </button>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab is-active" data-view="list" type="button">
+          レシピ
+        </button>
+        <button class="tab" data-view="have" type="button">
+          ある材料で探す
+        </button>
+        <button class="tab" data-view="calendar" type="button">
+          カレンダー
+        </button>
+        <button class="tab" data-view="settings" type="button">設定</button>
+      </nav>
+    </header>
+
+    <main class="container">
+      <p id="status-msg" class="status-msg" hidden></p>
+
+      <!-- 一覧 -->
+      <section id="view-list" class="view">
+        <div class="filters card">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="キーワード・材料名で検索（例：ねぎ）"
+            autocomplete="off"
+          />
+          <div class="filter-row">
+            <select id="filter-type" aria-label="種類">
+              <option value="">種類：すべて</option>
+            </select>
+            <select id="filter-time" aria-label="目安時間">
+              <option value="">時間：すべて</option>
+              <option value="15">15分以内</option>
+              <option value="30">30分以内</option>
+              <option value="60">60分以内</option>
+            </select>
+            <select id="filter-sort" aria-label="並び順">
+              <option value="new">新しい順</option>
+              <option value="old-cooked">しばらく作ってない順</option>
+              <option value="time">時間が短い順</option>
+            </select>
+          </div>
+          <div id="filter-tags" class="chip-row"></div>
+        </div>
+        <p id="list-count" class="muted"></p>
+        <div id="recipe-grid" class="recipe-grid"></div>
+        <p id="list-empty" class="empty" hidden>
+          条件に合うレシピがありません。
+        </p>
+      </section>
+
+      <!-- ある材料で探す -->
+      <section id="view-have" class="view" hidden>
+        <div class="card">
+          <h2>家にある材料</h2>
+          <p class="muted">
+            材料を1つずつ追加してください。ねぎ／ネギ／葱のような表記の違いは自動で同じものとして扱います。サブ材料で代用できる場合も「揃っている」扱いです。
+          </p>
+          <div class="have-input-row">
+            <input
+              id="have-input"
+              type="text"
+              list="ingredient-names"
+              placeholder="例：玉ねぎ"
+              autocomplete="off"
+            />
+            <button id="have-add" class="btn btn-primary" type="button">
+              追加
+            </button>
+          </div>
+          <div id="have-chips" class="chip-row"></div>
+        </div>
+        <div id="have-results"></div>
+      </section>
+
+      <!-- カレンダー -->
+      <section id="view-calendar" class="view" hidden>
+        <div class="card">
+          <div class="calendar-head">
+            <button id="cal-prev" class="btn btn-ghost" type="button">
+              ‹ 前月
+            </button>
+            <h2 id="cal-title"></h2>
+            <button id="cal-next" class="btn btn-ghost" type="button">
+              翌月 ›
+            </button>
+          </div>
+          <div class="calendar-legend">
+            <span class="legend planned">作る予定</span>
+            <span class="legend cooked">作った</span>
+          </div>
+          <div id="calendar-grid" class="calendar-grid"></div>
+        </div>
+        <div id="day-panel" class="card" hidden>
+          <h3 id="day-title"></h3>
+          <div id="day-entries"></div>
+          <form id="day-add-form" class="day-add">
+            <select id="day-recipe" aria-label="レシピ"></select>
+            <select id="day-status" aria-label="区分">
+              <option value="planned">作る予定</option>
+              <option value="cooked">作った</option>
+            </select>
+            <button class="btn btn-primary" type="submit">この日に追加</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- 設定 -->
+      <section id="view-settings" class="view" hidden>
+        <div class="card">
+          <h2>接続設定</h2>
+          <p class="muted">
+            GASのURLはこの端末にだけ保存され、GitHubには入りません。ローカル（localhost
+            / ファイル）では開発用、公開サイトでは本番用を自動で使います。
+          </p>
+          <label class="field"
+            >環境の切り替え
+            <select id="env-override">
+              <option value="auto">自動</option>
+              <option value="dev">開発用を強制</option>
+              <option value="prod">本番用を強制</option>
+            </select>
+          </label>
+          <label class="field"
+            >開発用 GAS URL
+            <input
+              id="gas-dev"
+              type="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              autocomplete="off"
+            />
+          </label>
+          <label class="field"
+            >本番用 GAS URL
+            <input
+              id="gas-prod"
+              type="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              autocomplete="off"
+            />
+          </label>
+          <div class="btn-row">
+            <button id="settings-save" class="btn btn-primary" type="button">
+              保存して読み直す
+            </button>
+            <button id="settings-test" class="btn" type="button">
+              接続テスト
+            </button>
+          </div>
+          <p id="settings-msg" class="muted"></p>
+        </div>
+        <div class="card">
+          <h2>サンプルデータ</h2>
+          <p class="muted">
+            GAS
+            URLが未設定の環境では、サンプルデータで画面が動きます（登録・編集もこの端末内に保存されます）。
+          </p>
+          <button id="mock-reset" class="btn" type="button">
+            サンプルデータを初期状態に戻す
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- 詳細モーダル -->
+    <div id="detail-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close="detail"></div>
+      <div class="modal-sheet" role="dialog" aria-modal="true">
+        <button
+          class="modal-close"
+          data-close="detail"
+          type="button"
+          aria-label="閉じる"
+        >
+          ×
+        </button>
+        <div id="detail-body"></div>
+      </div>
+    </div>
+
+    <!-- 登録・編集モーダル -->
+    <div id="form-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close="form"></div>
+      <div class="modal-sheet" role="dialog" aria-modal="true">
+        <button
+          class="modal-close"
+          data-close="form"
+          type="button"
+          aria-label="閉じる"
+        >
+          ×
+        </button>
+        <h2 id="form-title">レシピ登録</h2>
+        <form id="recipe-form">
+          <input type="hidden" id="f-id" />
+          <label class="field"
+            >作り方URL
+            <span class="inline-row">
+              <input id="f-url" type="url" placeholder="https://..." />
+              <button id="f-fetch-meta" class="btn" type="button">
+                タイトル・写真を取得
+              </button>
+            </span>
+          </label>
+          <p id="f-meta-msg" class="muted"></p>
+          <label class="field"
+            >タイトル *
+            <input
+              id="f-title"
+              type="text"
+              required
+              placeholder="例：チキンカレー"
+            />
+          </label>
+          <label class="field"
+            >出来上がり写真URL
+            <input id="f-photo" type="url" placeholder="https://..." />
+          </label>
+          <img id="f-photo-preview" class="photo-preview" alt="" hidden />
+          <div class="field-row">
+            <label class="field"
+              >種類
+              <select id="f-type"></select>
+            </label>
+            <label class="field"
+              >目安時間（分）
+              <input
+                id="f-time"
+                type="number"
+                min="0"
+                step="5"
+                placeholder="30"
+              />
+            </label>
+          </div>
+          <fieldset class="field">
+            <legend>タグ</legend>
+            <div id="f-tags" class="chip-row"></div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend>材料（2人前）</legend>
+            <div id="f-main-rows"></div>
+            <button class="btn btn-small" type="button" data-add-row="main">
+              ＋ 材料を追加
+            </button>
+          </fieldset>
+          <fieldset class="field">
+            <legend>サブ材料（代替できるもの）</legend>
+            <div id="f-sub-rows"></div>
+            <button class="btn btn-small" type="button" data-add-row="sub">
+              ＋ サブ材料を追加
+            </button>
+          </fieldset>
+          <fieldset class="field">
+            <legend>＋α材料（あってもいいもの）</legend>
+            <div id="f-plus-rows"></div>
+            <button class="btn btn-small" type="button" data-add-row="plus">
+              ＋ ＋α材料を追加
+            </button>
+          </fieldset>
+
+          <label class="field"
+            >メモ
+            <textarea
+              id="f-memo"
+              rows="3"
+              placeholder="味付けの調整など"
+            ></textarea>
+          </label>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit">保存する</button>
+            <button class="btn" type="button" data-close="form">
+              キャンセル
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 買い物へ送るモーダル -->
+    <div id="shopping-modal" class="modal" hidden>
+      <div class="modal-backdrop" data-close="shopping"></div>
+      <div class="modal-sheet" role="dialog" aria-modal="true">
+        <button
+          class="modal-close"
+          data-close="shopping"
+          type="button"
+          aria-label="閉じる"
+        >
+          ×
+        </button>
+        <h2>shopping-memoへ送る</h2>
+        <div id="shopping-body"></div>
+      </div>
+    </div>
+
+    <datalist id="ingredient-names"></datalist>
+    <script src="js/app.js"></script>
+  </body>
+</html>
