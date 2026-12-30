@@ -861,9 +861,12 @@ function showStatus(msg) {
     }, 5000);
 }
 function renderEnvBadge() {
+  const isDev = state.env === "dev";
   const badge = $("env-badge");
-  badge.textContent = state.env === "dev" ? "開発" : "本番";
-  badge.classList.toggle("prod", state.env === "prod");
+  badge.textContent = "開発";
+  badge.hidden = !isDev;
+  $("dev-banner").hidden = !isDev;
+  document.body.classList.toggle("dev-env", isDev);
   $("mode-badge").hidden = !state.isMock;
 }
 function allIngredientNames() {
@@ -1676,7 +1679,7 @@ function renderPantryResults() {
   const pantry = state.data.pantry || [];
   if (!pantry.length) {
     box.innerHTML =
-      '<p class="empty">常備材料を登録すると、常備材料だけで作れるレシピと、あと少しで作れるレシピがここに並びます。まずは上の欄から、いつも家にある材料を追加してください。</p>';
+      '<p class="empty">常備材料を登録すると、作れるレシピとあと少しのレシピがここに並びます。</p>';
     return;
   }
   const results = state.data.recipes
@@ -1813,23 +1816,31 @@ function renderDayPanel() {
 }
 
 /* ---------- shopping-memo連携 ---------- */
-// 送信アイテム名の先頭に付ける区分。必須→代替→＋αの順に送る。
+// shopping-memoは「フォルダ > メモ（買い物カード1枚）> アイテム」の構造で、
+// 一覧カードの名前と重要度はメモ内の先頭アイテムで決まる。そのため材料は
+// 1件ごとにメモを作って送る（レシピ名と区分はメモ欄に入れる）。
+// 区分はアイテム名に付けず、必須→代替→＋αの順に送る。
 const SHOPPING_KIND_ORDER = { main: 0, sub: 1, plus: 2 };
-function shoppingKindPrefix(kind, subForName) {
-  if (kind === "sub")
-    return subForName ? `【代替：${subForName}】` : "【代替】";
-  if (kind === "plus") return "【＋α】";
-  return "【必須】";
+function shoppingKindLabel(kind, subForName) {
+  if (kind === "sub") return subForName ? `代替：${subForName}` : "代替";
+  if (kind === "plus") return "＋α";
+  return "必須";
 }
-function shoppingItemName(ing, mainById) {
-  const subForName =
-    ing.kind === "sub" && mainById[ing.subForId]
-      ? mainById[ing.subForId].name
-      : "";
-  const prefix = shoppingKindPrefix(ing.kind, subForName);
-  return ing.amount
-    ? `${prefix}${ing.name} ${ing.amount}`
-    : `${prefix}${ing.name}`;
+function shoppingDefaultPriority(kind) {
+  if (kind === "sub") return "中";
+  if (kind === "plus") return "低";
+  return "高";
+}
+function shoppingItemName(ing) {
+  return ing.amount ? `${ing.name} ${ing.amount}` : `${ing.name}`;
+}
+function shoppingPriorityOptionsHtml(selected) {
+  return ["高", "中", "低"]
+    .map(
+      (p) =>
+        `<option value="${p}"${p === selected ? " selected" : ""}>重要度：${p}</option>`,
+    )
+    .join("");
 }
 function sortByShoppingKind(list, getKind) {
   return list
@@ -1881,11 +1892,15 @@ async function openShopping(recipeId) {
     .map(({ ing: i, idx }) => {
       const inPantry = isPantryIngredient(i.name);
       const checked = i.kind === "main" && !inPantry ? "checked" : "";
-      return `<label class="shopping-item">
-      <input type="checkbox" data-shopping-item="${idx}" ${checked}>
-      <span class="grow">${esc(shoppingItemName(i, mainById))}</span>
+      const subForName =
+        i.kind === "sub" && mainById[i.subForId] ? mainById[i.subForId].name : "";
+      return `<div class="shopping-item">
+      <input type="checkbox" data-shopping-item="${idx}" ${checked} aria-label="${esc(i.name)}を送る">
+      <span class="grow">${esc(shoppingItemName(i))}</span>
+      <span class="kind">${esc(shoppingKindLabel(i.kind, subForName))}</span>
       ${inPantry ? '<span class="kind">常備</span>' : ""}
-    </label>`;
+      <select data-shopping-priority="${idx}" aria-label="${esc(i.name)}の重要度">${shoppingPriorityOptionsHtml(shoppingDefaultPriority(i.kind))}</select>
+    </div>`;
     })
     .join("");
 
@@ -1899,7 +1914,7 @@ async function openShopping(recipeId) {
         ${folders.map((f) => `<option value="${esc(f.folderId)}">${esc(f.name)}</option>`).join("")}
       </select>
     </label>
-    <label class="field">メモの名前
+    <label class="field">レシピ名（各材料のメモ欄に入ります）
       <input id="shopping-title" type="text" value="${esc(recipe.title)}">
     </label>
     <div>${itemsHtml || '<p class="muted">材料が登録されていません。</p>'}</div>
@@ -1931,21 +1946,31 @@ async function sendShopping(force) {
     .forEach((i) => {
       mainById[i.id] = i;
     });
-  const checkedIngredients = [
+  const checkedEntries = [
     ...document.querySelectorAll("[data-shopping-item]:checked"),
-  ].map((el) => ingredients[Number(el.dataset.shoppingItem)]);
-  const items = sortByShoppingKind(checkedIngredients, (ing) => ing.kind).map(
-    (ing) => {
+  ].map((el) => {
+    const idx = Number(el.dataset.shoppingItem);
+    const prioritySelect = document.querySelector(
+      `[data-shopping-priority="${idx}"]`,
+    );
+    return {
+      ing: ingredients[idx],
+      priority: prioritySelect ? prioritySelect.value : "",
+    };
+  });
+  const items = sortByShoppingKind(checkedEntries, (x) => x.ing.kind).map(
+    ({ ing, priority }) => {
       const subForName =
         ing.kind === "sub" && mainById[ing.subForId]
           ? mainById[ing.subForId].name
           : "";
       return {
-        itemName: shoppingItemName(ing, mainById),
+        itemName: shoppingItemName(ing),
         name: ing.name,
         amount: ing.amount || "",
         kind: ing.kind,
         subForName,
+        priority: priority || shoppingDefaultPriority(ing.kind),
         memo:
           ing.kind === "main"
             ? "必須材料"
@@ -1978,8 +2003,13 @@ async function sendShopping(force) {
   if (state.env === "dev" || state.isMock) {
     result.innerHTML = `<h3>送信プレビュー（実際には送っていません）</h3>
       <pre class="preview">${esc(
-        `フォルダ: ${payload.folderName || "(未選択)"}\nメモ: ${payload.title}\n` +
-          items.map((i) => `・${i.itemName}`).join("\n"),
+        `フォルダ: ${payload.folderName || "(未選択)"}\nレシピ: ${payload.title}（材料ごとにメモを作成）\n` +
+          items
+            .map(
+              (i) =>
+                `・${i.itemName}（${shoppingKindLabel(i.kind, i.subForName)}・重要度：${i.priority}）`,
+            )
+            .join("\n"),
       )}</pre>`;
     return;
   }
@@ -1987,7 +2017,7 @@ async function sendShopping(force) {
   try {
     const res = await gasPost("sendToShopping", payload);
     if (res.duplicate) {
-      result.innerHTML = `<p class="status-msg">同じフォルダに「${esc(payload.title)}」というメモが既にあります。</p>
+      result.innerHTML = `<p class="status-msg">同じフォルダに「${esc(payload.title)}」の材料が既に送られています。</p>
         <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>それでも新しく作る</button></div>`;
       $("shopping-force").addEventListener("click", () => sendShopping(true));
       return;
@@ -2218,11 +2248,11 @@ async function sendPantryLowWithFeedback(name, matchName) {
     );
     if (res.preview) {
       state.pantryLowMsg =
-        `送信プレビュー（実際には送っていません）: フォルダ「${settings.pantryFolderName || res.folderName || "(未選択)"}」の「常備材料」メモへ「${name}」を追加します。`;
+        `送信プレビュー（実際には送っていません）: フォルダ「${settings.pantryFolderName || res.folderName || "(未選択)"}」へ「${name}」（常備材料の補充・重要度：高）を送ります。`;
     } else if (res.alreadyExists) {
-      state.pantryLowMsg = `「${name}」は既に「常備材料」メモにあるため、重複追加しませんでした。`;
+      state.pantryLowMsg = `「${name}」は既に補充先フォルダにあるため、重複追加しませんでした。`;
     } else {
-      state.pantryLowMsg = `「${name}」を「常備材料」メモへ送りました。shopping-memoで確認してください。`;
+      state.pantryLowMsg = `「${name}」を補充先フォルダへ送りました。shopping-memoで確認してください。`;
     }
   } catch (err) {
     state.pantryLowMsg = "";

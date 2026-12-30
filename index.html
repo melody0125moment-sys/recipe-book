@@ -19,10 +19,11 @@
   </head>
   <body>
     <header class="app-header">
+      <div id="dev-banner" class="dev-banner" hidden>開発環境</div>
       <div class="header-inner">
         <div class="title-wrap">
           <h1>Recipe Book</h1>
-          <span id="env-badge" class="env-badge">開発</span>
+          <span id="env-badge" class="env-badge" hidden>開発</span>
           <span id="mode-badge" class="mode-badge" hidden>サンプル</span>
         </div>
         <button id="btn-add" class="btn btn-primary" type="button">
@@ -92,16 +93,8 @@
         <div class="card">
           <h2>常備材料</h2>
           <p class="muted">
-            いつも家にある材料を登録しておくと、材料が全部揃うレシピには「ありものでOK」バッジが付き、
-            下に常備材料だけで作れるもの・あと少しで作れるものが並びます。
-            買い物へ送るときも、常備材料は最初からチェックが外れた状態になります。
-            「パスタ（1.6mm）」のように細かく書いても大丈夫です。表示名はそのまま残し、
-            レシピの材料とは「照合名」（括弧書きを除いた名前。葱・玉葱は代表表記のねぎ・玉ねぎ）で比べます。
-            照合名は自動で入りますが、手で直すこともできます。
-            サブ材料で代用できる場合も「揃っている」扱いです。
-            警告アイコンを押すと「なくなりそう」になり、設定画面で選んだ補充先フォルダの
-            「常備材料」メモへ自動で送られます（開発環境・サンプルではプレビューのみ）。
-            買ってきたら警告アイコンをもう一度押して「十分」に戻してください。
+            いつも家にある材料を登録すると、揃っているレシピに「ありものでOK」が付きます。
+            警告アイコンで「なくなりそう」にすると、設定した補充先へ送られます。
           </p>
           <div class="pantry-input-row">
             <input
@@ -109,6 +102,7 @@
               type="text"
               list="ingredient-names"
               placeholder="材料名"
+              title="「パスタ（1.6mm）」のように細かく書いても大丈夫です"
               aria-label="常備材料の名前"
               autocomplete="off"
             />
@@ -116,7 +110,8 @@
               id="pantry-match-input"
               type="text"
               list="ingredient-names"
-              placeholder="照合名"
+              placeholder="照合名（自動）"
+              title="レシピの材料と比べる名前です。括弧書きを除いて自動で入りますが、手で直すこともできます"
               aria-label="常備材料の照合名"
               autocomplete="off"
             />
@@ -220,10 +215,8 @@
         <div class="card">
           <h2>常備材料の補充先</h2>
           <p class="muted">
-            常備材料を「なくなりそう」にしたときに、shopping-memoのどのフォルダへ送るかを選びます。
-            選んだフォルダの中に「常備材料」というメモが作られ、そこへアイテムが追加されます。
-            この設定はスプレッドシートに保存されるので、端末が変わっても共通です
-            （サンプルモードではこの端末内に保存されます）。
+            「なくなりそう」にした常備材料の送り先フォルダです。
+            この設定はスプレッドシートに保存され、端末が変わっても共通です。
           </p>
           <label class="field"
             >補充先フォルダ

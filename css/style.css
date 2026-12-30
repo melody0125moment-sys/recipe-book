@@ -90,19 +90,29 @@ legend {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.env-badge {
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  background: #f3e2d3;
-  color: var(--accent-dark);
-  border: 1px solid #e3c3ab;
+.dev-banner {
+  padding: 0.35rem 1rem;
+  background: repeating-linear-gradient(
+    45deg,
+    #b4552d,
+    #b4552d 16px,
+    #9c4523 16px,
+    #9c4523 32px
+  );
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+  text-align: center;
 }
-.env-badge.prod {
-  background: #e2ecda;
-  color: #3f5a33;
-  border-color: #c2d4b2;
+.env-badge {
+  font-size: 0.95rem;
+  font-weight: 800;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  background: #b4552d;
+  color: #fff;
+  border: 2px solid #8f3f1f;
 }
 .mode-badge {
   font-size: 0.72rem;
@@ -803,6 +813,12 @@ legend {
 .shopping-item .kind {
   font-size: 0.75rem;
   color: var(--muted);
+  white-space: nowrap;
+}
+.shopping-item select {
+  width: auto;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.4rem;
 }
 pre.preview {
   background: #f6f0e4;
