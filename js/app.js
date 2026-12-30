@@ -2202,6 +2202,37 @@ function bindModalEscape() {
     if (!$("detail-modal").hidden) closeModal("detail");
   });
 }
+// 右下の「上部に戻る」ボタン。ある程度スクロールしたら表示し、
+// モーダルが開いている間は隠す（重なり順もモーダルより下）。
+function updateBackToTopVisibility() {
+  const button = $("back-to-top");
+  if (!button) return;
+  const modalOpen = Array.from(document.querySelectorAll(".modal")).some(
+    (modal) => !modal.hidden,
+  );
+  button.hidden = modalOpen || window.scrollY < 400;
+}
+function bindBackToTop() {
+  const button = $("back-to-top");
+  if (!button) return;
+  button.addEventListener("click", () => {
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+  });
+  window.addEventListener("scroll", updateBackToTopVisibility, {
+    passive: true,
+  });
+  window.addEventListener("resize", updateBackToTopVisibility);
+  document.querySelectorAll(".modal").forEach((modal) => {
+    new MutationObserver(updateBackToTopVisibility).observe(modal, {
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
+  });
+  updateBackToTopVisibility();
+}
 function switchView(view) {
   document
     .querySelectorAll(".tab")
@@ -2209,6 +2240,7 @@ function switchView(view) {
   ["list", "pantry", "calendar", "settings"].forEach((v) => {
     $("view-" + v).hidden = v !== view;
   });
+  updateBackToTopVisibility();
 }
 function renderAll() {
   renderEnvBadge();
@@ -2584,6 +2616,7 @@ function init() {
   renderSettings();
   bindCloseButtons(document);
   bindModalEscape();
+  bindBackToTop();
 
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.addEventListener("click", () => switchView(tab.dataset.view));
