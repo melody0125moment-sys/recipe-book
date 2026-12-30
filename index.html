@@ -237,16 +237,19 @@
               </div>
               <label class="field"
                 >カテゴリ
-                <input
-                  id="alias-category"
-                  type="text"
-                  list="alias-categories"
-                  placeholder="未分類"
-                  autocomplete="off"
-                />
+                <select id="alias-category">
+                  <option value="肉">肉</option>
+                  <option value="魚介">魚介</option>
+                  <option value="野菜">野菜</option>
+                  <option value="きのこ">きのこ</option>
+                  <option value="乳製品・卵">乳製品・卵</option>
+                  <option value="主食">主食</option>
+                  <option value="調味料">調味料</option>
+                  <option value="その他">その他</option>
+                  <option value="" selected>未分類</option>
+                </select>
               </label>
             </div>
-            <datalist id="alias-categories"></datalist>
             <div class="btn-row">
               <button id="alias-save" class="btn btn-primary" type="submit">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
