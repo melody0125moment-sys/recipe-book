@@ -33,10 +33,22 @@ var SHEETS = {
     // author は既存シートのデータがずれないよう末尾に追加する。
     // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
     "author",
+    // servings（何人前か、デフォルト2）も末尾追加。旧データは空→2として扱う。
+    "servings",
   ],
   ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "sort"],
   aliases: ["canonical", "aliases"],
-  plans: ["id", "recipeId", "date", "status", "memo"],
+  plans: [
+    "id",
+    "recipeId",
+    "date",
+    "status",
+    "memo",
+    // meal（朝/ブランチ/昼/夜）は既存シートのデータがずれないよう末尾に追加する。
+    // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
+    "meal",
+  ],
+  pantry: ["name", "createdAt"],
 };
 
 // 別名表の初期データ（アプリ側 SEED_ALIASES と同じ内容）
@@ -121,6 +133,7 @@ function setupSampleData() {
       author: "お母さん",
       tags: ["簡単"],
       timeMin: 45,
+      servings: 4,
       memo: "サンプルです。",
       createdAt: today,
       ingredients: [
@@ -157,6 +170,12 @@ function setupSampleData() {
       ],
     },
   });
+  var pantrySheet = sheet_("pantry");
+  if (pantrySheet.getLastRow() < 2) {
+    ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].forEach(function (name) {
+      pantrySheet.appendRow([name, today]);
+    });
+  }
   return "サンプル投入完了";
 }
 
@@ -199,6 +218,18 @@ function doPost(e) {
         return json_(
           withLock_(function () {
             return deletePlan_(payload);
+          }),
+        );
+      case "savePantry":
+        return json_(
+          withLock_(function () {
+            return savePantry_(payload);
+          }),
+        );
+      case "deletePantry":
+        return json_(
+          withLock_(function () {
+            return deletePantry_(payload);
           }),
         );
       case "fetchMeta":
@@ -323,6 +354,7 @@ function listAll_() {
       timeMin: r.timeMin === "" ? "" : Number(r.timeMin),
       memo: String(r.memo || ""),
       author: String(r.author || ""),
+      servings: Number(r.servings) > 0 ? Number(r.servings) : 2,
       createdAt: dateStr_(r.createdAt),
       ingredients: byRecipe[r.id] || [],
     };
@@ -334,8 +366,19 @@ function listAll_() {
       date: dateStr_(p.date),
       status: String(p.status),
       memo: String(p.memo || ""),
+      meal: String(p.meal || ""),
     };
   });
+  var pantry = readRows_("pantry")
+    .map(function (row) {
+      return {
+        name: String(row.name || ""),
+        createdAt: dateStr_(row.createdAt),
+      };
+    })
+    .filter(function (row) {
+      return row.name;
+    });
   var aliases = readRows_("aliases")
     .map(function (a) {
       return {
@@ -357,6 +400,7 @@ function listAll_() {
     recipes: recipes,
     plans: plans,
     aliases: aliases,
+    pantry: pantry,
   };
 }
 
@@ -377,6 +421,7 @@ function saveRecipe_(payload) {
     r.createdAt || today,
     today,
     r.author || "",
+    Number(r.servings) > 0 ? Number(r.servings) : 2,
   ]);
   deleteRowsWhere_("ingredients", 1, id); // recipeId列
   var sheet = sheet_("ingredients");
@@ -414,12 +459,33 @@ function savePlan_(payload) {
     p.date,
     p.status || "planned",
     p.memo || "",
+    p.meal || "",
   ]);
   return { ok: true, id: id };
 }
 function deletePlan_(payload) {
   if (!payload.id) throw new Error("idがありません");
   deleteRowsWhere_("plans", 0, payload.id);
+  return { ok: true };
+}
+
+/* ---------- 常備材料 ---------- */
+function savePantry_(payload) {
+  var name = String(payload.name || "").trim();
+  if (!name) throw new Error("材料名がありません");
+  var exists = readRows_("pantry").some(function (row) {
+    return String(row.name || "").trim() === name;
+  });
+  if (!exists) {
+    var today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+    sheet_("pantry").appendRow([name, today]);
+  }
+  return { ok: true, name: name, duplicate: exists };
+}
+function deletePantry_(payload) {
+  var name = String(payload.name || "").trim();
+  if (!name) throw new Error("材料名がありません");
+  deleteRowsWhere_("pantry", 0, name);
   return { ok: true };
 }
 

@@ -40,6 +40,18 @@ const RECIPE_TAGS = [
   "お弁当",
   "節約",
 ];
+// 「ありものでOK」は手動タグではなく、常備材料からの自動判定バッジ。
+// 登録・編集フォームのタグ選択肢には出さず、一覧の絞り込みチップにだけ出す。
+const ARUMONO_LABEL = "ありものでOK";
+const MEALS = ["朝", "ブランチ", "昼", "夜"];
+// 何人前の分量か。デフォルトは2人前（カレー系などは4人前などに変えられる）
+const SERVINGS_OPTIONS = [1, 2, 3, 4, 5, 6, 8];
+const DEFAULT_SERVINGS = 2;
+// 未設定・旧データは2人前として扱う
+function servingsOf(recipe) {
+  const n = Number(recipe && recipe.servings);
+  return n > 0 ? n : DEFAULT_SERVINGS;
+}
 
 // 別名表の初期データ（canonical = 代表表記）。シートの aliases タブでも管理できる。
 const SEED_ALIASES = [
@@ -136,11 +148,14 @@ function normalizeName(value) {
 }
 
 let aliasMap = new Map(); // 正規化した別名 -> 正規化した代表表記
+let canonicalDisplayMap = new Map(); // 正規化した代表表記 -> 表示用の代表表記
 function buildAliasMap(aliases) {
   aliasMap = new Map();
+  canonicalDisplayMap = new Map();
   (aliases || []).forEach((row) => {
     const canonical = normalizeName(row.canonical);
     if (!canonical) return;
+    canonicalDisplayMap.set(canonical, String(row.canonical).trim());
     aliasMap.set(canonical, canonical);
     (row.aliases || []).forEach((a) => {
       const key = normalizeName(a);
@@ -159,6 +174,36 @@ function namesMatch(a, b) {
   const rb = resolveName(b);
   if (!ra || !rb) return false;
   return ra === rb;
+}
+// 別名表で代表表記に解決できるものは代表表記を返す（例: 葱→ねぎ、玉葱→玉ねぎ）。
+// 長ねぎのように代表表記そのものはそのまま。解決できないものは入力のまま。
+function canonicalName(value) {
+  const trimmed = String(value == null ? "" : value).trim();
+  if (!trimmed) return "";
+  return canonicalDisplayMap.get(resolveName(trimmed)) || trimmed;
+}
+function mealOrder(meal) {
+  const idx = MEALS.indexOf(meal || "");
+  return idx >= 0 ? idx : MEALS.length; // 未設定は最後
+}
+// 日付→食事順（朝→ブランチ→昼→夜→未設定）で安定して並べる
+function sortPlans(plans, dateDescending) {
+  return [...(plans || [])].sort((a, b) => {
+    const byDate = String(a.date || "").localeCompare(String(b.date || ""));
+    if (byDate) return dateDescending ? -byDate : byDate;
+    const byMeal = mealOrder(a.meal) - mealOrder(b.meal);
+    if (byMeal) return byMeal;
+    return String(a.id || "").localeCompare(String(b.id || ""));
+  });
+}
+function mealOptionsHtml(selected) {
+  return (
+    `<option value=""${!selected ? " selected" : ""}>食事：未設定</option>` +
+    MEALS.map(
+      (m) =>
+        `<option value="${esc(m)}"${m === selected ? " selected" : ""}>${esc(m)}</option>`,
+    ).join("")
+  );
 }
 
 /* ---------- サンプルデータ（モック） ---------- */
@@ -180,6 +225,7 @@ function seedMockData() {
       author: "お母さん",
       tags: ["簡単"],
       timeMin: 45,
+      servings: 4,
       memo: "サンプルです。自由に編集・削除してOK。",
       createdAt: addDays(-20),
       ingredients: [
@@ -245,6 +291,7 @@ function seedMockData() {
       author: "",
       tags: ["簡単", "ダイエット向け"],
       timeMin: 10,
+      servings: 2,
       memo: "",
       createdAt: addDays(-15),
       ingredients: [
@@ -276,6 +323,7 @@ function seedMockData() {
       author: "自分",
       tags: ["簡単", "ダイエット向け", "作り置き"],
       timeMin: 5,
+      servings: 2,
       memo: "",
       createdAt: addDays(-10),
       ingredients: [
@@ -318,6 +366,7 @@ function seedMockData() {
       author: "お母さん",
       tags: ["簡単"],
       timeMin: 20,
+      servings: 2,
       memo: "",
       createdAt: addDays(-5),
       ingredients: [
@@ -347,6 +396,7 @@ function seedMockData() {
       recipeId: "sample-curry",
       date: addDays(-7),
       status: "cooked",
+      meal: "夜",
       memo: "",
     },
     {
@@ -354,6 +404,7 @@ function seedMockData() {
       recipeId: "sample-miso",
       date: addDays(-7),
       status: "cooked",
+      meal: "朝",
       memo: "",
     },
     {
@@ -361,6 +412,7 @@ function seedMockData() {
       recipeId: "sample-oyako",
       date: addDays(1),
       status: "planned",
+      meal: "昼",
       memo: "",
     },
     {
@@ -368,10 +420,14 @@ function seedMockData() {
       recipeId: "sample-salad",
       date: addDays(3),
       status: "planned",
+      meal: "夜",
       memo: "",
     },
   ];
-  return { recipes, plans, aliases: SEED_ALIASES };
+  const pantry = ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].map(
+    (name) => ({ name, createdAt: fmt(today) }),
+  );
+  return { recipes, plans, aliases: SEED_ALIASES, pantry };
 }
 
 /* ---------- 状態・環境 ---------- */
@@ -380,14 +436,18 @@ const LS = {
   gasProd: "recipebook_gas_prod",
   envOverride: "recipebook_env_override",
   mock: "recipebook_mock_v1",
+  haveUsePantry: "recipebook_have_use_pantry",
 };
 const state = {
   env: "dev", // 'dev' | 'prod'
   gasUrl: "",
   isMock: true,
-  data: { recipes: [], plans: [], aliases: [] },
+  data: { recipes: [], plans: [], aliases: [], pantry: [] },
   filterTags: new Set(),
   haveItems: [],
+  haveUsePantry:
+    typeof localStorage === "undefined" ||
+    localStorage.getItem(LS.haveUsePantry) !== "0",
   calCursor: null, // Date（表示中の月）
   selectedDate: "",
   detailRecipeId: "",
@@ -470,7 +530,16 @@ async function gasPost(action, payload) {
 function loadMock() {
   try {
     const raw = localStorage.getItem(LS.mock);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const data = JSON.parse(raw);
+      // 旧モックデータへの移行: 常備材料が無ければサンプル常備を足す
+      // （空配列＝全部削除済みの場合は足さない）
+      if (!Array.isArray(data.pantry)) data.pantry = seedMockData().pantry;
+      (data.plans || []).forEach((p) => {
+        if (p.meal === undefined) p.meal = "";
+      });
+      return data;
+    }
   } catch (_) {
     /* 壊れていたら初期化 */
   }
@@ -496,6 +565,7 @@ async function loadData() {
       plans: data.plans || [],
       aliases:
         data.aliases && data.aliases.length ? data.aliases : SEED_ALIASES,
+      pantry: data.pantry || [],
     };
   }
   buildAliasMap(state.data.aliases);
@@ -548,6 +618,31 @@ async function apiDeletePlan(id) {
   return res;
 }
 
+async function apiSavePantry(name) {
+  if (state.isMock) {
+    if (!state.data.pantry.some((item) => namesMatch(pantryItemName(item), name))) {
+      state.data.pantry.push({ name, createdAt: todayStr() });
+      saveMock();
+    }
+    return { ok: true };
+  }
+  const res = await gasPost("savePantry", { name });
+  await loadData();
+  return res;
+}
+async function apiDeletePantry(name) {
+  if (state.isMock) {
+    state.data.pantry = state.data.pantry.filter(
+      (item) => !namesMatch(pantryItemName(item), name),
+    );
+    saveMock();
+    return { ok: true };
+  }
+  const res = await gasPost("deletePantry", { name });
+  await loadData();
+  return res;
+}
+
 /* ---------- 共通ヘルパー ---------- */
 function $(id) {
   return document.getElementById(id);
@@ -560,6 +655,34 @@ function cookedStats(recipeId) {
     .filter((p) => p.recipeId === recipeId && p.status === "cooked")
     .sort((a, b) => b.date.localeCompare(a.date));
   return { count: cooked.length, last: cooked.length ? cooked[0].date : "" };
+}
+function pantryItemName(item) {
+  return typeof item === "string" ? item : (item && item.name) || "";
+}
+function pantryNames() {
+  return (state.data.pantry || []).map(pantryItemName).filter(Boolean);
+}
+function isPantryIngredient(name, pantryItems) {
+  const items = pantryItems === undefined ? pantryNames() : pantryItems;
+  return items.some((item) => namesMatch(pantryItemName(item), name));
+}
+// 材料（メイン）が常備材料＋サブ材料の代替で全部揃うか（＋αは含めない）
+function isArumonoOk(recipe, pantryItems) {
+  const mains = (recipe.ingredients || []).filter((i) => i.kind === "main");
+  if (!mains.length) return false;
+  const items = (pantryItems === undefined ? pantryNames() : pantryItems).map(
+    pantryItemName,
+  );
+  return calcMissing(recipe, items).missing.length === 0;
+}
+function arumonoBadgeHtml(recipe) {
+  return isArumonoOk(recipe)
+    ? `<span class="tag tag-auto"><i class="fa-solid fa-basket-shopping" aria-hidden="true"></i>${ARUMONO_LABEL}</span>`
+    : "";
+}
+function manualTags(recipe) {
+  // 既存データに手動タグとして混ざっていても無視する
+  return (recipe.tags || []).filter((t) => t !== ARUMONO_LABEL);
 }
 function showStatus(msg) {
   const el = $("status-msg");
@@ -584,6 +707,7 @@ function allIngredientNames() {
     }),
   );
   (state.data.aliases || []).forEach((a) => names.add(a.canonical));
+  pantryNames().forEach((n) => names.add(n));
   return [...names].sort();
 }
 function renderIngredientDatalist() {
@@ -622,11 +746,13 @@ function filteredRecipes() {
     if (type && r.type !== type) return false;
     if (time !== null && !(Number(r.timeMin) > 0 && Number(r.timeMin) <= time))
       return false;
-    if (
-      state.filterTags.size &&
-      ![...state.filterTags].every((t) => (r.tags || []).includes(t))
-    )
-      return false;
+    if (state.filterTags.size) {
+      const manualSelected = [...state.filterTags].filter(
+        (t) => t !== ARUMONO_LABEL,
+      );
+      if (!manualSelected.every((t) => manualTags(r).includes(t))) return false;
+      if (state.filterTags.has(ARUMONO_LABEL) && !isArumonoOk(r)) return false;
+    }
     return true;
   });
   if (sort === "time") {
@@ -658,14 +784,16 @@ function cardHtml(recipe) {
     : `<div class="card-photo-placeholder">${esc((recipe.title || "?").slice(0, 1))}</div>`;
   const meta = [
     recipe.type,
+    `${servingsOf(recipe)}人前`,
     formatTimeMin(recipe.timeMin),
-    stats.count ? `${stats.count}回作った` : "",
+    stats.count ? `${stats.count}回調理済み` : "",
   ]
     .filter(Boolean)
     .map((m) => `<span>${esc(m)}</span>`)
     .join("");
-  const allTags = recipe.tags || [];
+  const allTags = manualTags(recipe);
   const tags =
+    arumonoBadgeHtml(recipe) +
     allTags
       .slice(0, 2)
       .map((t) => `<span class="tag">${esc(t)}</span>`)
@@ -694,7 +822,7 @@ function renderList() {
   });
 }
 function renderFilterTags() {
-  $("filter-tags").innerHTML = RECIPE_TAGS.map(
+  $("filter-tags").innerHTML = [...RECIPE_TAGS, ARUMONO_LABEL].map(
     (t) =>
       `<button type="button" class="chip ${state.filterTags.has(t) ? "is-on" : ""}" data-filter-tag="${esc(t)}">${esc(t)}</button>`,
   ).join("");
@@ -736,14 +864,16 @@ function openDetail(id) {
     .forEach((i) => {
       mainById[i.id] = i;
     });
-  const history = state.data.plans
-    .filter((p) => p.recipeId === id)
-    .sort((a, b) => b.date.localeCompare(a.date));
+  const history = sortPlans(
+    state.data.plans.filter((p) => p.recipeId === id),
+    true,
+  );
   const historyHtml = history.length
     ? history
         .map(
           (p) => `<div class="day-entry">
-        <span class="grow">${formatDateJa(p.date)}・${p.status === "cooked" ? "作った" : "作る予定"}</span>
+        <span class="grow">${formatDateJa(p.date)}${p.meal ? `・${esc(p.meal)}` : ""}・${p.status === "cooked" ? "作った" : "作る予定"}</span>
+        <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="食事ラベルを変更">${mealOptionsHtml(p.meal || "")}</select>
         <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
         ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
         <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
@@ -757,15 +887,16 @@ function openDetail(id) {
     <h2 style="margin-top:.8rem">${esc(recipe.title)}</h2>
     <div class="card-meta">
       <span>${esc(recipe.type || "")}</span>
+      <span>${servingsOf(recipe)}人前</span>
       ${formatTimeMin(recipe.timeMin) ? `<span>${formatTimeMin(recipe.timeMin)}</span>` : ""}
       ${recipe.author ? `<span>レシピ開発者：${esc(recipe.author)}</span>` : ""}
-      <span>作った回数 ${stats.count}回</span>
+      <span>${stats.count}回調理済み</span>
       ${stats.last ? `<span>最後に作った日 ${formatDateJa(stats.last)}</span>` : ""}
     </div>
-    ${(recipe.tags || []).length ? `<div class="tag-list">${recipe.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
+    ${arumonoBadgeHtml(recipe) || manualTags(recipe).length ? `<div class="tag-list">${arumonoBadgeHtml(recipe)}${manualTags(recipe).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
     ${recipe.memo ? `<p>${esc(recipe.memo)}</p>` : ""}
     ${ingredientSection(
-      "材料（2人前）",
+      `材料（${servingsOf(recipe)}人前）`,
       ingredients.filter((i) => i.kind === "main"),
       mainById,
     )}
@@ -792,6 +923,7 @@ function openDetail(id) {
     <h3>予定・記録を追加</h3>
     <form id="detail-plan-form" class="plan-form">
       <input type="date" id="detail-plan-date" value="${todayStr()}" required>
+      <select id="detail-plan-meal" aria-label="食事ラベル">${mealOptionsHtml("")}</select>
       <select id="detail-plan-status">
         <option value="planned">作る予定</option>
         <option value="cooked">作った</option>
@@ -831,6 +963,7 @@ function openDetail(id) {
         id: uid(),
         recipeId: id,
         date: $("detail-plan-date").value,
+        meal: $("detail-plan-meal").value,
         status: $("detail-plan-status").value,
         memo: "",
       });
@@ -863,6 +996,21 @@ function bindPlanButtons(root, after) {
       }
     });
   });
+  root.querySelectorAll("[data-plan-meal]").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const plan = state.data.plans.find((p) => p.id === el.dataset.planMeal);
+      if (!plan || el.value === (plan.meal || "")) return;
+      try {
+        await apiSavePlan({ ...plan, meal: el.value });
+        renderAll();
+        if (after) after();
+        showStatus("食事ラベルを変更しました");
+      } catch (err) {
+        alert("エラー: " + err.message);
+        el.value = plan.meal || "";
+      }
+    });
+  });
   root.querySelectorAll("[data-plan-cooked]").forEach((el) => {
     el.addEventListener("click", async () => {
       const plan = state.data.plans.find((p) => p.id === el.dataset.planCooked);
@@ -891,6 +1039,20 @@ function bindPlanButtons(root, after) {
 }
 
 /* ---------- 登録・編集フォーム ---------- */
+function currentFormServings() {
+  const sel = $("f-servings");
+  const n = sel ? Number(sel.value) : 0;
+  return n > 0 ? n : DEFAULT_SERVINGS;
+}
+// 材料の見出しと分量placeholderを選択中の人前に合わせる
+function updateServingsLegend() {
+  const n = currentFormServings();
+  const legend = $("f-main-legend");
+  if (legend) legend.textContent = `材料（${n}人前）`;
+  document
+    .querySelectorAll("#f-main-rows .ing-amount")
+    .forEach((el) => (el.placeholder = `分量（${n}人前）`));
+}
 function ingredientRowHtml(kind, item) {
   const name = esc(item ? item.name : "");
   const amount = esc(item ? item.amount : "");
@@ -905,7 +1067,7 @@ function ingredientRowHtml(kind, item) {
   }
   return `<div class="ingredient-row" data-row-kind="${kind}"${idAttr}>
     <input class="ing-name" type="text" list="ingredient-names" placeholder="材料名" value="${name}">
-    <input class="ing-amount" type="text" placeholder="分量（2人前）" value="${amount}">
+    <input class="ing-amount" type="text" placeholder="分量（${esc(currentFormServings())}人前）" value="${amount}">
     <button class="row-remove" type="button" aria-label="行を削除"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
   </div>`;
 }
@@ -981,6 +1143,21 @@ function openForm(recipe) {
     timeSel.appendChild(opt);
   }
   timeSel.value = timeVal === "" ? "" : String(timeVal);
+  // 人前: 未設定・旧データは2人前。選択肢に無い既存値は一時的な選択肢を足す
+  const servingsSel = $("f-servings");
+  servingsSel
+    .querySelectorAll("option[data-temp]")
+    .forEach((opt) => opt.remove());
+  const servingsVal = servingsOf(recipe);
+  if (!SERVINGS_OPTIONS.includes(servingsVal)) {
+    const opt = document.createElement("option");
+    opt.value = String(servingsVal);
+    opt.textContent = `${servingsVal}人前`;
+    opt.dataset.temp = "1";
+    servingsSel.appendChild(opt);
+  }
+  servingsSel.value = String(servingsVal);
+  updateServingsLegend();
   $("f-memo").value = recipe ? recipe.memo || "" : "";
   $("f-meta-msg").textContent = "";
   updatePhotoPreview();
@@ -1080,6 +1257,7 @@ function collectFormRecipe() {
     type: $("f-type").value,
     author: $("f-author").value.trim(),
     timeMin: $("f-time").value ? Number($("f-time").value) : "",
+    servings: currentFormServings(),
     tags: [...document.querySelectorAll("[data-form-tag].is-on")].map(
       (el) => el.dataset.formTag,
     ),
@@ -1135,13 +1313,21 @@ function renderHave() {
   });
 
   const box = $("have-results");
-  if (!state.haveItems.length) {
+  const pantry = state.haveUsePantry ? pantryNames() : [];
+  const effectiveHave = [...state.haveItems, ...pantry];
+  const pantryNote = $("have-pantry-note");
+  if (pantryNote) {
+    pantryNote.textContent = pantryNames().length
+      ? `（常備材料 ${pantryNames().length}件）`
+      : "（常備材料は未登録です。設定画面で登録できます）";
+  }
+  if (!effectiveHave.length) {
     box.innerHTML =
       '<p class="empty">材料を追加すると、作れる順にレシピが並びます。</p>';
     return;
   }
   const results = state.data.recipes
-    .map((r) => ({ recipe: r, ...calcMissing(r, state.haveItems) }))
+    .map((r) => ({ recipe: r, ...calcMissing(r, effectiveHave) }))
     .filter((r) => r.total > 0)
     .sort(
       (a, b) => a.missing.length - b.missing.length || b.matched - a.matched,
@@ -1159,7 +1345,7 @@ function renderHave() {
             : `<span class="badge-missing">あと${missing.length}つ</span>`
         }
       </div>
-      <div class="muted">${esc(recipe.type || "")}${formatTimeMin(recipe.timeMin) ? `・${formatTimeMin(recipe.timeMin)}` : ""}・材料 ${matched}/${total} 揃ってる</div>
+      <div class="muted">${esc(recipe.type || "")}・${servingsOf(recipe)}人前${formatTimeMin(recipe.timeMin) ? `・${formatTimeMin(recipe.timeMin)}` : ""}・材料 ${matched}/${total} 揃ってる</div>
       ${missing.length ? `<div class="muted">足りないもの：${missing.map((m) => esc(m.name)).join("、")}</div>` : ""}
     </div>`,
       )
@@ -1196,10 +1382,11 @@ function renderCalendar() {
       start.getDate() + i,
     );
     const dateStr = toDateStr(d);
-    const entries = (plansByDate[dateStr] || [])
+    const entries = sortPlans(plansByDate[dateStr] || [])
       .map((p) => {
         const recipe = recipeById(p.recipeId);
-        return `<span class="cal-entry ${p.status}">${esc(recipe ? recipe.title : "(削除済み)")}</span>`;
+        const label = `${p.meal ? p.meal + " " : ""}${recipe ? recipe.title : "(削除済み)"}`;
+        return `<span class="cal-entry ${p.status}">${esc(label)}</span>`;
       })
       .join("");
     const classes = ["cal-cell"];
@@ -1230,14 +1417,17 @@ function renderDayPanel() {
   }
   panel.hidden = false;
   $("day-title").textContent = formatDateJa(state.selectedDate);
-  const entries = state.data.plans.filter((p) => p.date === state.selectedDate);
+  const entries = sortPlans(
+    state.data.plans.filter((p) => p.date === state.selectedDate),
+  );
   $("day-entries").innerHTML = entries.length
     ? entries
         .map((p) => {
           const recipe = recipeById(p.recipeId);
           return `<div class="day-entry">
         <span class="grow"><strong>${esc(recipe ? recipe.title : "(削除済み)")}</strong>
-          <span class="muted">${p.status === "cooked" ? "作った" : "作る予定"}</span></span>
+          <span class="muted">${p.meal ? `${esc(p.meal)}・` : ""}${p.status === "cooked" ? "作った" : "作る予定"}</span></span>
+        <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="食事ラベルを変更">${mealOptionsHtml(p.meal || "")}</select>
         <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
         ${recipe ? `<button class="btn btn-small" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
         ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
@@ -1302,7 +1492,8 @@ async function openShopping(recipeId) {
   const kindLabel = { main: "材料", sub: "サブ材料", plus: "＋α材料" };
   const itemsHtml = ingredients
     .map((i, idx) => {
-      const checked = i.kind === "main" ? "checked" : "";
+      const inPantry = isPantryIngredient(i.name);
+      const checked = i.kind === "main" && !inPantry ? "checked" : "";
       const subNote =
         i.kind === "sub" && mainById[i.subForId]
           ? `（${esc(mainById[i.subForId].name)}の代替）`
@@ -1310,13 +1501,13 @@ async function openShopping(recipeId) {
       return `<label class="shopping-item">
       <input type="checkbox" data-shopping-item="${idx}" ${checked}>
       <span class="grow">${esc(i.name)}${i.amount ? " " + esc(i.amount) : ""}${subNote}</span>
-      <span class="kind">${kindLabel[i.kind]}</span>
+      <span class="kind">${kindLabel[i.kind]}${inPantry ? "・常備" : ""}</span>
     </label>`;
     })
     .join("");
 
   body.innerHTML = `
-    <p><strong>${esc(recipe.title)}</strong> の材料を送ります。家にあるものはチェックを外してください。サブ材料・＋α材料は必要なものだけチェックしてください。</p>
+    <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）の材料を送ります。分量は換算せず、そのまま送ります。常備材料は最初からチェックを外してあります。家にあるものもチェックを外してください。サブ材料・＋α材料は必要なものだけチェックしてください。</p>
     ${state.env === "dev" ? '<p class="status-msg">開発環境のため、実際には送信せずプレビューだけ表示します。</p>' : ""}
     ${folderNote ? `<p class="muted">${esc(folderNote)}</p>` : ""}
     <label class="field">送り先フォルダ
@@ -1420,9 +1611,59 @@ function switchView(view) {
 function renderAll() {
   renderEnvBadge();
   renderIngredientDatalist();
+  renderPantry();
   renderList();
   renderHave();
   renderCalendar();
+}
+
+/* ---------- 常備材料 ---------- */
+function renderPantry() {
+  const box = $("pantry-list");
+  if (!box) return;
+  const names = pantryNames();
+  box.innerHTML = names.length
+    ? names
+        .map(
+          (name) =>
+            `<span class="chip static">${esc(name)}<button type="button" class="chip-x" data-pantry-remove="${esc(name)}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`,
+        )
+        .join("")
+    : '<span class="muted">まだ登録がありません。</span>';
+  box.querySelectorAll("[data-pantry-remove]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      try {
+        await apiDeletePantry(el.dataset.pantryRemove);
+        renderAll();
+        showStatus("常備材料から削除しました");
+      } catch (err) {
+        alert("エラー: " + err.message);
+      }
+    });
+  });
+}
+async function addPantryItem() {
+  const input = $("pantry-input");
+  const raw = input.value.trim();
+  if (!raw) return;
+  // 表記ゆれ対策: 別名表で代表表記に解決してから保存する
+  const name = canonicalName(raw);
+  if (pantryNames().some((n) => namesMatch(n, name))) {
+    $("pantry-msg").textContent = `「${name}」は既に常備材料に登録されています。`;
+    input.value = "";
+    return;
+  }
+  try {
+    await apiSavePantry(name);
+    input.value = "";
+    $("pantry-msg").textContent =
+      name !== raw
+        ? `「${raw}」を代表表記「${name}」で登録しました。`
+        : `「${name}」を常備材料に登録しました。`;
+    renderAll();
+  } catch (err) {
+    alert("エラー: " + err.message);
+  }
 }
 
 /* ---------- 設定 ---------- */
@@ -1445,6 +1686,11 @@ function init() {
   $("f-time").innerHTML = TIME_OPTIONS.map(
     (o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`,
   ).join("");
+  $("f-servings").innerHTML = SERVINGS_OPTIONS.map(
+    (n) =>
+      `<option value="${n}"${n === DEFAULT_SERVINGS ? " selected" : ""}>${n}人前</option>`,
+  ).join("");
+  $("f-servings").addEventListener("change", updateServingsLegend);
   renderFilterTags();
   renderSettings();
   bindCloseButtons(document);
@@ -1459,6 +1705,20 @@ function init() {
     $(id).addEventListener("change", renderList),
   );
 
+  const havePantryToggle = $("have-use-pantry");
+  havePantryToggle.checked = state.haveUsePantry;
+  havePantryToggle.addEventListener("change", () => {
+    state.haveUsePantry = havePantryToggle.checked;
+    localStorage.setItem(LS.haveUsePantry, state.haveUsePantry ? "1" : "0");
+    renderHave();
+  });
+  $("pantry-add").addEventListener("click", addPantryItem);
+  $("pantry-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addPantryItem();
+    }
+  });
   $("have-add").addEventListener("click", addHaveItem);
   $("have-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
@@ -1505,6 +1765,7 @@ function init() {
         id: uid(),
         recipeId: $("day-recipe").value,
         date: state.selectedDate,
+        meal: $("day-meal").value,
         status: $("day-status").value,
         memo: "",
       });
@@ -1634,6 +1895,10 @@ if (typeof module !== "undefined" && module.exports) {
     resolveName,
     namesMatch,
     calcMissing,
+    canonicalName,
+    isArumonoOk,
+    sortPlans,
+    MEALS,
     SEED_ALIASES,
   };
 }

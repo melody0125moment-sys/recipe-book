@@ -516,7 +516,7 @@ legend {
 }
 .day-add {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto auto auto;
   gap: 0.6rem;
   margin-top: 0.9rem;
 }
@@ -542,6 +542,9 @@ legend {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
+}
+.field-row-3 {
+  grid-template-columns: 1fr 1fr 1fr;
 }
 .inline-row {
   display: flex;
@@ -641,7 +644,7 @@ legend {
 }
 .plan-form {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto auto auto;
   gap: 0.6rem;
   margin-top: 0.6rem;
 }
@@ -678,4 +681,31 @@ pre.preview {
 
 #day-panel {
   scroll-margin-top: 7rem;
+}
+
+/* ありものでOK自動判定バッジ */
+.tag-auto {
+  background: #e2ecda;
+  color: #3f5a33;
+  font-weight: 700;
+}
+.tag-auto i {
+  margin-right: 0.25rem;
+}
+/* 食事ラベル変更 */
+.plan-meal-select {
+  width: auto;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.9rem;
+}
+/* 常備材料トグル */
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+  cursor: pointer;
+}
+.toggle-row input[type="checkbox"] {
+  width: auto;
 }

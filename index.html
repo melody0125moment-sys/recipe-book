@@ -107,6 +107,13 @@
             </button>
           </div>
           <div id="have-chips" class="chip-row"></div>
+          <label class="toggle-row">
+            <input id="have-use-pantry" type="checkbox" checked />
+            <span
+              >常備材料も「ある」として数える
+              <span id="have-pantry-note" class="muted"></span
+            ></span>
+          </label>
         </div>
         <div id="have-results"></div>
       </section>
@@ -134,6 +141,13 @@
           <div id="day-entries"></div>
           <form id="day-add-form" class="day-add">
             <select id="day-recipe" aria-label="レシピ"></select>
+            <select id="day-meal" aria-label="食事ラベル">
+              <option value="">食事：未設定</option>
+              <option value="朝">朝</option>
+              <option value="ブランチ">ブランチ</option>
+              <option value="昼">昼</option>
+              <option value="夜">夜</option>
+            </select>
             <select id="day-status" aria-label="区分">
               <option value="planned">作る予定</option>
               <option value="cooked">作った</option>
@@ -189,6 +203,29 @@
             </button>
           </div>
           <p id="settings-msg" class="muted"></p>
+        </div>
+        <div class="card">
+          <h2>常備材料</h2>
+          <p class="muted">
+            いつも家にある材料を登録しておくと、「ある材料で探す」で自動的に「ある」扱いになり、
+            材料が全部揃うレシピには「ありものでOK」バッジが付きます。
+            買い物へ送るときも、常備材料は最初からチェックが外れた状態になります。
+            葱・玉葱のような表記の違いは、代表表記（ねぎ・玉ねぎ）に直して登録されます。
+          </p>
+          <div class="have-input-row">
+            <input
+              id="pantry-input"
+              type="text"
+              list="ingredient-names"
+              placeholder="材料名"
+              autocomplete="off"
+            />
+            <button id="pantry-add" class="btn btn-primary" type="button">
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
+            </button>
+          </div>
+          <div id="pantry-list" class="chip-row"></div>
+          <p id="pantry-msg" class="muted"></p>
         </div>
         <div class="card">
           <h2>サンプルデータ</h2>
@@ -266,7 +303,7 @@
             <input id="f-photo" type="url" placeholder="https://..." />
           </label>
           <img id="f-photo-preview" class="photo-preview" alt="" hidden />
-          <div class="field-row">
+          <div class="field-row field-row-3">
             <label class="field"
               >種類
               <select id="f-type"></select>
@@ -275,6 +312,10 @@
               >目安時間
               <select id="f-time"></select>
             </label>
+            <label class="field"
+              >人前
+              <select id="f-servings"></select>
+            </label>
           </div>
           <fieldset class="field">
             <legend>タグ</legend>
@@ -282,7 +323,7 @@
           </fieldset>
 
           <fieldset class="field">
-            <legend>材料（2人前）</legend>
+            <legend id="f-main-legend">材料（2人前）</legend>
             <div id="f-main-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="main">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>材料を追加
