@@ -9,16 +9,16 @@ const RECIPE_TYPES = ["主食", "主菜", "副菜", "汁物", "デザート", "�
 // 目安時間プルダウンの選択肢。内部値は分（timeMin）。999 = 4時間以上（煮込み系）
 const TIME_OPTIONS = [
   { value: "", label: "未設定" },
-  { value: 10, label: "〜10分" },
-  { value: 15, label: "〜15分" },
-  { value: 20, label: "〜20分" },
-  { value: 30, label: "〜30分" },
-  { value: 45, label: "〜45分" },
-  { value: 60, label: "〜1時間" },
-  { value: 90, label: "〜1時間30分" },
-  { value: 120, label: "〜2時間" },
-  { value: 180, label: "〜3時間" },
-  { value: 240, label: "〜4時間" },
+  { value: 10, label: "10分" },
+  { value: 15, label: "15分" },
+  { value: 20, label: "20分" },
+  { value: 30, label: "30分" },
+  { value: 45, label: "45分" },
+  { value: 60, label: "1時間" },
+  { value: 90, label: "1時間30分" },
+  { value: 120, label: "2時間" },
+  { value: 180, label: "3時間" },
+  { value: 240, label: "4時間" },
   { value: 999, label: "4時間以上" },
 ];
 
@@ -744,8 +744,9 @@ function openDetail(id) {
         .map(
           (p) => `<div class="day-entry">
         <span class="grow">${formatDateJa(p.date)}・${p.status === "cooked" ? "作った" : "作る予定"}</span>
-        ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}">作ったにする</button>` : ""}
-        <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}">削除</button>
+        <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
+        ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
+        <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
       </div>`,
         )
         .join("")
@@ -778,11 +779,15 @@ function openDetail(id) {
       ingredients.filter((i) => i.kind === "plus"),
       mainById,
     )}
-    <div class="btn-row">
-      ${recipe.url ? `<a class="btn btn-primary" href="${esc(recipe.url)}" target="_blank" rel="noopener" style="text-decoration:none">作り方を開く</a>` : ""}
-      <button class="btn" type="button" id="detail-shopping">買い物へ送る</button>
-      <button class="btn" type="button" id="detail-edit">編集</button>
-      <button class="btn btn-danger" type="button" id="detail-delete">削除</button>
+    <div class="btn-row detail-actions">
+      <div class="btn-group">
+        ${recipe.url ? `<a class="btn btn-primary" href="${esc(recipe.url)}" target="_blank" rel="noopener" style="text-decoration:none"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>作り方を開く</a>` : ""}
+        <button class="btn" type="button" id="detail-shopping"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ送る</button>
+      </div>
+      <div class="btn-group">
+        <button class="btn" type="button" id="detail-edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>編集</button>
+        <button class="btn btn-danger" type="button" id="detail-delete"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
+      </div>
     </div>
     <h3>予定・記録を追加</h3>
     <form id="detail-plan-form" class="plan-form">
@@ -791,7 +796,7 @@ function openDetail(id) {
         <option value="planned">作る予定</option>
         <option value="cooked">作った</option>
       </select>
-      <button class="btn btn-primary" type="submit">追加</button>
+      <button class="btn btn-primary" type="submit"><i class="fa-solid fa-plus" aria-hidden="true"></i>追加</button>
     </form>
     <h3>予定・記録の履歴</h3>
     ${historyHtml}
@@ -840,6 +845,24 @@ function openDetail(id) {
 }
 
 function bindPlanButtons(root, after) {
+  root.querySelectorAll("[data-plan-date]").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const plan = state.data.plans.find((p) => p.id === el.dataset.planDate);
+      if (!plan || !el.value || el.value === plan.date) return;
+      try {
+        // 同じidで保存するので、モックでもGASでも既存の予定・記録が更新される
+        await apiSavePlan({ ...plan, date: el.value });
+        // カレンダーで選択中の日付も新しい日付に合わせる
+        if (state.selectedDate === plan.date) state.selectedDate = el.value;
+        renderAll();
+        if (after) after();
+        showStatus("日付を変更しました");
+      } catch (err) {
+        alert("エラー: " + err.message);
+        el.value = plan.date;
+      }
+    });
+  });
   root.querySelectorAll("[data-plan-cooked]").forEach((el) => {
     el.addEventListener("click", async () => {
       const plan = state.data.plans.find((p) => p.id === el.dataset.planCooked);
@@ -877,13 +900,13 @@ function ingredientRowHtml(kind, item) {
       <select class="sub-for" aria-label="代替する材料"></select>
       <input class="ing-name" type="text" list="ingredient-names" placeholder="代替材料名" value="${name}">
       <input class="ing-amount" type="text" placeholder="分量" value="${amount}">
-      <button class="row-remove" type="button" aria-label="行を削除">×</button>
+      <button class="row-remove" type="button" aria-label="行を削除"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>`;
   }
   return `<div class="ingredient-row" data-row-kind="${kind}"${idAttr}>
     <input class="ing-name" type="text" list="ingredient-names" placeholder="材料名" value="${name}">
     <input class="ing-amount" type="text" placeholder="分量（2人前）" value="${amount}">
-    <button class="row-remove" type="button" aria-label="行を削除">×</button>
+    <button class="row-remove" type="button" aria-label="行を削除"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
   </div>`;
 }
 
@@ -1101,7 +1124,7 @@ function renderHave() {
   $("have-chips").innerHTML = state.haveItems
     .map(
       (item, idx) =>
-        `<span class="chip static">${esc(item)}<button type="button" class="chip-x" data-have-remove="${idx}" aria-label="削除" style="border:none;background:none;cursor:pointer">×</button></span>`,
+        `<span class="chip static">${esc(item)}<button type="button" class="chip-x" data-have-remove="${idx}" aria-label="削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`,
     )
     .join("");
   document.querySelectorAll("[data-have-remove]").forEach((el) => {
@@ -1193,6 +1216,7 @@ function renderCalendar() {
       state.selectedDate = el.dataset.calDate;
       renderCalendar();
       renderDayPanel();
+      $("day-panel").scrollIntoView({ behavior: "smooth", block: "start" });
     });
   });
   renderDayPanel();
@@ -1214,10 +1238,11 @@ function renderDayPanel() {
           return `<div class="day-entry">
         <span class="grow"><strong>${esc(recipe ? recipe.title : "(削除済み)")}</strong>
           <span class="muted">${p.status === "cooked" ? "作った" : "作る予定"}</span></span>
-        ${recipe ? `<button class="btn btn-small" type="button" data-day-detail="${esc(recipe.id)}">詳細</button>` : ""}
-        ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}">作ったにする</button>` : ""}
-        ${p.status === "planned" && recipe ? `<button class="btn btn-small" type="button" data-day-shopping="${esc(recipe.id)}">買い物へ送る</button>` : ""}
-        <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}">削除</button>
+        <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
+        ${recipe ? `<button class="btn btn-small" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
+        ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
+        ${p.status === "planned" && recipe ? `<button class="btn btn-small" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ送る</button>` : ""}
+        <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
       </div>`;
         })
         .join("")
@@ -1304,8 +1329,8 @@ async function openShopping(recipeId) {
     </label>
     <div>${itemsHtml || '<p class="muted">材料が登録されていません。</p>'}</div>
     <div class="btn-row">
-      <button class="btn btn-primary" type="button" id="shopping-send">${state.env === "dev" ? "プレビューする" : "送信する"}</button>
-      <button class="btn" type="button" data-close="shopping">キャンセル</button>
+      <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>${state.env === "dev" ? "プレビューする" : "送信する"}</button>
+      <button class="btn" type="button" data-close="shopping"><i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル</button>
     </div>
     <div id="shopping-result"></div>
   `;
@@ -1360,7 +1385,7 @@ async function sendShopping(force) {
     const res = await gasPost("sendToShopping", payload);
     if (res.duplicate) {
       result.innerHTML = `<p class="status-msg">同じフォルダに「${esc(payload.title)}」というメモが既にあります。</p>
-        <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force">それでも新しく作る</button></div>`;
+        <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>それでも新しく作る</button></div>`;
       $("shopping-force").addEventListener("click", () => sendShopping(true));
       return;
     }

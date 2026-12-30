@@ -11,6 +11,10 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon.svg" />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+    />
     <link rel="stylesheet" href="css/style.css" />
   </head>
   <body>
@@ -22,20 +26,24 @@
           <span id="mode-badge" class="mode-badge" hidden>サンプル</span>
         </div>
         <button id="btn-add" class="btn btn-primary" type="button">
-          ＋ レシピ登録
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>レシピ登録
         </button>
       </div>
       <nav class="tabs" role="tablist">
         <button class="tab is-active" data-view="list" type="button">
-          レシピ
+          <i class="fa-solid fa-book-open" aria-hidden="true"></i>レシピ
         </button>
         <button class="tab" data-view="have" type="button">
-          ある材料で探す
+          <i class="fa-solid fa-basket-shopping" aria-hidden="true"></i
+          >ある材料で探す
         </button>
         <button class="tab" data-view="calendar" type="button">
-          カレンダー
+          <i class="fa-solid fa-calendar-days" aria-hidden="true"></i
+          >カレンダー
         </button>
-        <button class="tab" data-view="settings" type="button">設定</button>
+        <button class="tab" data-view="settings" type="button">
+          <i class="fa-solid fa-gear" aria-hidden="true"></i>設定
+        </button>
       </nav>
     </header>
 
@@ -95,7 +103,7 @@
               autocomplete="off"
             />
             <button id="have-add" class="btn btn-primary" type="button">
-              追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
             </button>
           </div>
           <div id="have-chips" class="chip-row"></div>
@@ -108,11 +116,11 @@
         <div class="card">
           <div class="calendar-head">
             <button id="cal-prev" class="btn btn-ghost" type="button">
-              ‹ 前月
+              <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>前月
             </button>
             <h2 id="cal-title"></h2>
             <button id="cal-next" class="btn btn-ghost" type="button">
-              翌月 ›
+              翌月<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
             </button>
           </div>
           <div class="calendar-legend">
@@ -130,7 +138,9 @@
               <option value="planned">作る予定</option>
               <option value="cooked">作った</option>
             </select>
-            <button class="btn btn-primary" type="submit">この日に追加</button>
+            <button class="btn btn-primary" type="submit">
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>この日に追加
+            </button>
           </form>
         </div>
       </section>
@@ -171,10 +181,11 @@
           </label>
           <div class="btn-row">
             <button id="settings-save" class="btn btn-primary" type="button">
-              保存して読み直す
+              <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i
+              >保存して読み直す
             </button>
             <button id="settings-test" class="btn" type="button">
-              接続テスト
+              <i class="fa-solid fa-plug" aria-hidden="true"></i>接続テスト
             </button>
           </div>
           <p id="settings-msg" class="muted"></p>
@@ -186,7 +197,8 @@
             URLが未設定の環境では、サンプルデータで画面が動きます（登録・編集もこの端末内に保存されます）。
           </p>
           <button id="mock-reset" class="btn" type="button">
-            サンプルデータを初期状態に戻す
+            <i class="fa-solid fa-rotate-left" aria-hidden="true"></i
+            >サンプルデータを初期状態に戻す
           </button>
         </div>
       </section>
@@ -202,7 +214,7 @@
           type="button"
           aria-label="閉じる"
         >
-          ×
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
         <div id="detail-body"></div>
       </div>
@@ -218,7 +230,7 @@
           type="button"
           aria-label="閉じる"
         >
-          ×
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
         <h2 id="form-title">レシピ登録</h2>
         <form id="recipe-form">
@@ -273,21 +285,21 @@
             <legend>材料（2人前）</legend>
             <div id="f-main-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="main">
-              ＋ 材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>材料を追加
             </button>
           </fieldset>
           <fieldset class="field">
             <legend>サブ材料（代替できるもの）</legend>
             <div id="f-sub-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="sub">
-              ＋ サブ材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>サブ材料を追加
             </button>
           </fieldset>
           <fieldset class="field">
             <legend>＋α材料（あってもいいもの）</legend>
             <div id="f-plus-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="plus">
-              ＋ ＋α材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>＋α材料を追加
             </button>
           </fieldset>
 
@@ -300,9 +312,11 @@
             ></textarea>
           </label>
           <div class="btn-row">
-            <button class="btn btn-primary" type="submit">保存する</button>
+            <button class="btn btn-primary" type="submit">
+              <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>保存する
+            </button>
             <button class="btn" type="button" data-close="form">
-              キャンセル
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
             </button>
           </div>
         </form>
@@ -319,7 +333,7 @@
           type="button"
           aria-label="閉じる"
         >
-          ×
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
         <h2>shopping-memoへ送る</h2>
         <div id="shopping-body"></div>

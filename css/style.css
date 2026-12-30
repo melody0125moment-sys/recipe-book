@@ -121,6 +121,9 @@ legend {
   overflow-x: auto;
 }
 .tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   border: none;
   background: none;
   cursor: pointer;
@@ -166,6 +169,10 @@ legend {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
   border: 1px solid var(--border);
   background: #fff;
   color: var(--ink);
@@ -205,6 +212,21 @@ legend {
   gap: 0.6rem;
   flex-wrap: wrap;
   margin-top: 0.8rem;
+}
+/* 詳細画面: 主な操作は左、編集・削除は右 */
+.detail-actions {
+  justify-content: space-between;
+}
+.btn-group {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+/* 予定・記録の日付変更 */
+.plan-date-input {
+  width: auto;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.9rem;
 }
 
 .filters input[type="search"] {
@@ -652,4 +674,8 @@ pre.preview {
   padding: 0.8rem;
   white-space: pre-wrap;
   font-size: 0.85rem;
+}
+
+#day-panel {
+  scroll-margin-top: 7rem;
 }
