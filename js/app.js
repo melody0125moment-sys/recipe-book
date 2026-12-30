@@ -70,6 +70,7 @@ const ALIAS_CATEGORIES = [
   "きのこ",
   "乳製品・卵",
   "主食",
+  "飲料",
   "調味料",
   "その他",
 ];
@@ -119,6 +120,12 @@ const ALIAS_AUTO_CATEGORY_GROUPS = {
   きのこ: ["きのこ", "しめじ", "えのき", "しいたけ", "まいたけ", "エリンギ"],
   "乳製品・卵": ["たまご", "牛乳", "バター", "チーズ", "ヨーグルト", "生クリーム"],
   主食: ["お米", "小麦粉", "パスタ", "うどん", "そば", "パン", "麺"],
+  飲料: [
+    "水", "コーヒー", "紅茶", "緑茶", "麦茶", "ほうじ茶", "ウーロン茶",
+    "お茶", "ジュース", "オレンジジュース", "りんごジュース", "炭酸水",
+    "ミネラルウォーター", "豆乳", "ワイン", "ビール", "甘酒", "ココア",
+    "抹茶",
+  ],
   調味料: [
     "しょうゆ", "みりん", "砂糖", "塩", "味噌", "だし", "ごま油", "サラダ油",
     "片栗粉", "こしょう", "胡椒", "酒", "酢", "ケチャップ", "マヨネーズ",
@@ -137,6 +144,117 @@ function autoAliasCategory(row) {
     const category = ALIAS_AUTO_CATEGORY.get(normalizeName(name || ""));
     if (category) return category;
   }
+  return "";
+}
+
+// 既存の材料・常備食品を自動で食品マスタ化するときだけ使う、
+// カテゴリ推測用の対応表。食品そのものの固定辞書ではなく、
+// 分からない名前は未分類（空）にして、後から編集できるようにする。
+const FOOD_CATEGORY_GUESS_GROUPS = {
+  肉: [
+    "豚バラ", "豚こま", "豚ロース", "豚肩ロース", "豚ヒレ", "豚もも",
+    "牛こま", "牛ロース", "牛バラ", "牛すじ", "牛タン", "牛もも",
+    "鶏もも", "鶏むね", "鶏ささみ", "鶏皮", "鶏レバー", "手羽先",
+    "手羽元", "合挽き肉", "豚ひき肉", "牛ひき肉", "鶏ひき肉",
+    "ベーコン", "ハム", "生ハム", "ソーセージ", "ウインナー",
+    "サラミ", "ラム肉", "鴨肉",
+  ],
+  魚介: [
+    "鮭", "サーモン", "さば", "あじ", "いわし", "さんま", "たら",
+    "たい", "ぶり", "まぐろ", "かつお", "えび", "いか", "たこ",
+    "かに", "あさり", "しじみ", "はまぐり", "ほたて", "うなぎ",
+    "しらす", "ちりめんじゃこ", "ツナ", "ツナ缶", "かまぼこ",
+    "ちくわ", "はんぺん", "塩鮭", "塩さば", "干物", "刺身",
+  ],
+  野菜: [
+    "長ねぎ", "青ねぎ", "万能ねぎ", "赤玉ねぎ", "にら", "大根",
+    "かぶ", "ごぼう", "れんこん", "たけのこ", "里芋", "山芋",
+    "長芋", "白菜", "小松菜", "水菜", "春菊", "青梗菜", "チンゲン菜",
+    "ブロッコリー", "カリフラワー", "アスパラ", "アスパラガス",
+    "さやえんどう", "スナップエンドウ", "枝豆", "そら豆",
+    "グリーンピース", "とうもろこし", "コーン", "パプリカ",
+    "なす", "きゅうり", "ズッキーニ", "かぼちゃ", "冬瓜", "オクラ",
+    "ゴーヤ", "セロリ", "パセリ", "バジル", "大葉", "しそ",
+    "みょうが", "唐辛子", "赤唐辛子", "青唐辛子",
+  ],
+  きのこ: [
+    "なめこ", "マッシュルーム", "きくらげ", "ひらたけ", "ぶなしめじ",
+    "干ししいたけ",
+  ],
+  "乳製品・卵": [
+    "卵", "鶏卵", "うずらの卵", "温泉卵", "マーガリン", "練乳",
+    "コンデンスミルク", "粉チーズ", "クリームチーズ", "モッツァレラチーズ",
+  ],
+  主食: [
+    "米", "ご飯", "ごはん", "玄米", "雑穀米", "食パン", "パン粉",
+    "スパゲッティ", "ラーメン", "そうめん", "ひやむぎ", "餅",
+    "切り餅", "シリアル", "オートミール", "餃子の皮", "春巻きの皮",
+    "ワンタンの皮", "ピザ生地", "トルティーヤ", "ナン", "春雨",
+  ],
+  飲料: [
+    "ソーダ", "アーモンドミルク", "オーツミルク", "スムージー",
+    "カフェラテ", "ミルクティー", "炭酸飲料", "スポーツドリンク",
+  ],
+  調味料: [
+    "醤油", "濃口醤油", "薄口醤油", "オリーブオイル", "菜種油",
+    "米油", "ラー油", "ドレッシング", "ポン酢", "めんつゆ",
+    "焼肉のたれ", "コンソメ", "鶏ガラスープの素", "中華スープの素",
+    "だしの素", "カレー粉", "山椒", "七味", "一味", "わさび",
+    "からし", "マスタード", "はちみつ", "メープルシロップ",
+    "塩麹", "醤油麹", "酒粕", "白だし", "つゆ", "たれ",
+    "ごま", "白ごま", "黒ごま", "すりごま", "練りごま", "レモン汁",
+  ],
+  その他: [
+    "納豆", "こんにゃく", "しらたき", "海苔", "焼き海苔", "昆布",
+    "ひじき", "もずく", "寒天", "ゼラチン", "油揚げ", "厚揚げ",
+    "がんもどき", "高野豆腐", "きな粉", "あんこ", "こしあん",
+    "つぶあん", "くるみ", "アーモンド", "カシューナッツ",
+    "ピーナッツ", "りんご", "バナナ", "みかん", "いちご",
+    "ぶどう", "桃", "梨", "キウイ", "パイナップル", "マンゴー",
+    "カレールー", "シチュールー", "塩昆布",
+    "大豆", "黒豆", "小豆", "ひよこ豆", "レンズ豆", "餃子",
+    "シュウマイ", "焼売", "アイスクリーム", "チョコレート",
+    "クッキー", "ポテトチップス",
+  ],
+};
+const FOOD_CATEGORY_GUESS = new Map(ALIAS_AUTO_CATEGORY);
+Object.entries(FOOD_CATEGORY_GUESS_GROUPS).forEach(([category, names]) => {
+  names.forEach((name) => {
+    const key = normalizeName(name);
+    if (!FOOD_CATEGORY_GUESS.has(key))
+      FOOD_CATEGORY_GUESS.set(key, category);
+  });
+});
+// 完全一致で分からない名前は、よくある語を含んでいるかで推測する。
+// 牛乳（乳製品・卵）と牛肉（肉）のような取り違えを避けるため、
+// 完全一致を先に見て、キーワードも順番を決めて判定する。
+const FOOD_CATEGORY_KEYWORD_RULES = [
+  ["乳製品・卵", ["牛乳", "チーズ", "バター", "ヨーグルト", "生クリーム", "卵", "たまご", "練乳", "マーガリン"]],
+  ["飲料", ["コーヒー", "紅茶", "緑茶", "麦茶", "ほうじ茶", "ウーロン茶", "ジュース", "ソーダ", "炭酸水", "ミネラルウォーター", "豆乳", "ワイン", "ビール", "甘酒", "スムージー", "ミルクティー", "カフェラテ"]],
+  ["きのこ", ["きのこ", "しめじ", "えのき", "しいたけ", "まいたけ", "エリンギ", "なめこ", "マッシュルーム", "きくらげ"]],
+  ["調味料", ["しょうゆ", "醤油", "みりん", "ドレッシング", "ケチャップ", "マヨネーズ", "ソース", "ポン酢", "めんつゆ", "コンソメ", "スープの素", "だしの素", "カレー粉", "胡椒", "こしょう", "山椒", "わさび", "からし", "マスタード", "はちみつ", "オリーブオイル", "ごま油", "サラダ油", "ラー油", "酢", "味噌", "だし", "塩麹", "醤油麹", "ごま", "レモン汁"]],
+  ["魚介", ["鮭", "サーモン", "さば", "あじ", "いわし", "さんま", "たら", "ぶり", "まぐろ", "かつお", "えび", "いか", "たこ", "かに", "あさり", "しじみ", "はまぐり", "ほたて", "うなぎ", "しらす", "ツナ", "かまぼこ", "ちくわ", "はんぺん", "魚"]],
+  ["肉", ["豚", "牛肉", "牛こま", "牛ロース", "牛バラ", "牛すじ", "牛タン", "鶏肉", "鶏もも", "鶏むね", "鶏ささみ", "鶏皮", "手羽", "ひき肉", "ミンチ", "ベーコン", "ハム", "ソーセージ", "ウインナー", "サラミ", "ラム肉", "鴨肉"]],
+  ["野菜", ["玉ねぎ", "ねぎ", "にんじん", "じゃがいも", "さつまいも", "大根", "ごぼう", "れんこん", "たけのこ", "キャベツ", "レタス", "白菜", "ほうれん草", "小松菜", "水菜", "春菊", "もやし", "ブロッコリー", "カリフラワー", "アスパラ", "枝豆", "とうもろこし", "コーン", "ピーマン", "パプリカ", "なす", "きゅうり", "ズッキーニ", "トマト", "かぼちゃ", "オクラ", "ゴーヤ", "セロリ", "パセリ", "バジル", "大葉", "みょうが", "しょうが", "にんにく", "アボカド"]],
+  ["主食", ["ご飯", "ごはん", "食パン", "パン粉", "パスタ", "スパゲッティ", "うどん", "そば", "ラーメン", "そうめん", "小麦粉", "切り餅", "シリアル", "オートミール", "餃子の皮", "春巻きの皮", "ワンタンの皮", "トルティーヤ"]],
+  ["その他", ["豆腐", "納豆", "こんにゃく", "しらたき", "海苔", "わかめ", "昆布", "ひじき", "もずく", "寒天", "ゼラチン", "油揚げ", "厚揚げ", "きな粉", "あんこ", "くるみ", "アーモンド", "ピーナッツ"]],
+];
+function guessFoodCategory(name) {
+  const raw = String(name || "").trim();
+  if (!raw) return "";
+  const exact =
+    FOOD_CATEGORY_GUESS.get(normalizeName(raw)) ||
+    FOOD_CATEGORY_GUESS.get(normalizeName(stripParenthetical(raw)));
+  if (exact) return exact;
+  const key = normalizeName(stripParenthetical(raw));
+  for (const [category, keywords] of FOOD_CATEGORY_KEYWORD_RULES) {
+    if (keywords.some((keyword) => key.includes(normalizeName(keyword))))
+      return category;
+  }
+  if (key.endsWith(normalizeName("菜"))) return "野菜";
+  if (key.endsWith(normalizeName("芋"))) return "野菜";
+  if (key.endsWith(normalizeName("麺"))) return "主食";
+  if (key.endsWith(normalizeName("油"))) return "調味料";
   return "";
 }
 
@@ -1243,6 +1361,9 @@ async function loadData() {
   state.pantryLowPending.clear();
   prunePantryFolderPrompt();
   renderAll();
+  // 既存の材料・常備食品を食品マスタ化する。画面表示を待たせないよう
+  // バックグラウンドで実行し、失敗してもアプリはそのまま使える。
+  void autoRegisterMissingFoods();
 }
 
 /* ---------- 保存後のローカル反映 ----------
@@ -1520,6 +1641,71 @@ async function apiSaveAliases(rows) {
   const res = await gasPostWithLockRetry("saveAliases", { aliases: userRows });
   applyAliasesLocal(userRows);
   return res;
+}
+
+// 既存レシピの材料（メイン・サブ・＋α）と常備食品のうち、
+// 食品マスタに無い名前を集める。旧データの別名と一致する名前も
+// 登録済みとして扱い、重複登録しない。所属は付けず、
+// カテゴリは名前から推測する（分からなければ未分類）。
+function collectMissingFoodMasterRows(data, aliasRows) {
+  const known = new Set();
+  (aliasRows || []).forEach((row) => {
+    aliasRowNames(row).forEach((name) => {
+      const key = normalizeName(name);
+      if (key) known.add(key);
+    });
+  });
+  const seen = new Set();
+  const names = [];
+  const addName = (value) => {
+    const name = String(value || "").trim();
+    if (!name) return;
+    const key = normalizeName(name);
+    if (!key || known.has(key) || seen.has(key)) return;
+    seen.add(key);
+    names.push(name);
+  };
+  ((data && data.recipes) || []).forEach((recipe) => {
+    (recipe.ingredients || []).forEach((ingredient) =>
+      addName(ingredient && ingredient.name),
+    );
+  });
+  ((data && data.pantry) || []).forEach((item) =>
+    addName(pantryItemName(item)),
+  );
+  return names.map((name) => ({
+    canonical: name,
+    aliases: [],
+    parent: "",
+    category: guessFoodCategory(name),
+  }));
+}
+
+let autoFoodMasterRegistrationPromise = null;
+// 読み込み時に、既存の材料・常備食品を自動で食品マスタ化する。
+// 開発・本番・サンプル（モック）のどれでも同じ動きで、
+// 登録に失敗してもアプリはそのまま使える（次回読み込み時に再試行する）。
+async function autoRegisterMissingFoods() {
+  if (autoFoodMasterRegistrationPromise) {
+    await autoFoodMasterRegistrationPromise;
+    return autoRegisterMissingFoods();
+  }
+  autoFoodMasterRegistrationPromise = (async () => {
+    const newRows = collectMissingFoodMasterRows(state.data, state.aliasRows);
+    if (!newRows.length || state.envMismatch) return 0;
+    await apiSaveAliases([...state.aliasRows, ...newRows]);
+    renderAll();
+    showStatus(`食品マスタに${newRows.length}件登録しました`);
+    return newRows.length;
+  })().catch((err) => {
+    console.warn("食品マスタへの自動登録に失敗しました", err);
+    return 0;
+  });
+  try {
+    return await autoFoodMasterRegistrationPromise;
+  } finally {
+    autoFoodMasterRegistrationPromise = null;
+  }
 }
 
 /* ---------- 共通ヘルパー ---------- */
@@ -5522,6 +5708,8 @@ if (typeof module !== "undefined" && module.exports) {
     matchedPantryInfo,
     pantryMatchHtml,
     autoAliasCategory,
+    guessFoodCategory,
+    collectMissingFoodMasterRows,
     aliasCategoryOrder,
     isPantryLow,
     pantryKey,
