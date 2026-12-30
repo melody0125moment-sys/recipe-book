@@ -418,7 +418,8 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
     missingParent,
   };
 }
-// 所属入力の候補。選択中のカテゴリで絞り、入力途中の文字列で食品名を部分一致検索し（旧別名は検索だけ拾う）、
+// 所属入力の候補。所属を持たない食品だけを出し、選択中のカテゴリで絞り、
+// 入力途中の文字列で食品名を部分一致検索する（旧別名は検索だけ拾う）。
 // 編集中の項目とその子孫（循環になるもの）、フォームで入力中の名前は除く。
 // 前方一致・食品名の一致を先に出し、カテゴリの定番順で並べる。
 function aliasParentCandidates(query, rows, editingCanonical, formNames, categoryFilter) {
@@ -439,6 +440,7 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames, categor
   };
   const candidates = [];
   effective.forEach((row) => {
+    if (row.parent) return;
     const canonicalKey = normalizeName(row.canonical);
     if (excluded.has(canonicalKey)) return;
     const names = aliasRowNames(row);
@@ -4690,15 +4692,12 @@ function renderAliasParentSuggestions(force = false) {
   }
   box.innerHTML = candidates
     .map((candidate, idx) => {
-      const meta = [];
-      if (candidate.parent) meta.push(`現在の所属：${candidate.parent}`);
       const names = candidate.canonical;
       return `<button type="button" class="alias-parent-option${idx === state.aliasParentActiveIndex ? " is-active" : ""}" id="alias-parent-option-${idx}" role="option" aria-selected="${idx === state.aliasParentActiveIndex}" data-alias-parent-option="${idx}">
         <span class="alias-parent-option-main">
           <span class="alias-parent-option-name">${esc(names)}</span>
           <span class="alias-parent-option-category">${esc(candidate.category)}</span>
         </span>
-        ${meta.length ? `<span class="alias-parent-option-meta">${esc(meta.join("・"))}</span>` : ""}
       </button>`;
     })
     .join("");
