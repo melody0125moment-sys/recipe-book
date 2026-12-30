@@ -581,6 +581,64 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames) {
     candidates.push({
       canonical: row.canonical,
       aliases: row.aliases || [],
+      names,
+      matchedName: best.name,
+      parent: row.parent || "",
+      category,
+      score: best.score,
+      categoryRank: categoryRank(category),
+    });
+  });
+  return candidates
+    .sort(
+      (a, b) =>
+        a.score - b.score ||
+        a.categoryRank - b.categoryRank ||
+        a.category.localeCompare(b.category, "ja") ||
+        a.canonical.localeCompare(b.canonical, "ja"),
+    )
+    .slice(0, 20)
+    .map(({ score, categoryRank, ...candidate }) => candidate);
+}
+// 親子まとめて登録の子の候補。既存項目を1件として出し、
+// 同じ意味の名前を全部並べる（例: 豚バラ肉＝豚バラ）。
+// 候補に無い未登録名は、そのままチップとして追加して新規の子にできる。
+// すでに入力済みの子と、親として入力中の項目は候補から除く。
+function aliasChildCandidates(query, rows, parentName, formNames) {
+  const q = normalizeName(query || "");
+  if (!q) return [];
+  const effective = prepareAliasRows(rows || []);
+  const parentKey = normalizeName(parentName || "");
+  const formNameKeys = new Set(
+    (formNames || []).map((name) => normalizeName(name)).filter(Boolean),
+  );
+  const categoryRank = (category) => {
+    if (category === "未分類") return 999;
+    if (category === "その他") return 900;
+    const idx = ALIAS_CATEGORIES.indexOf(category);
+    return idx >= 0 ? idx : 100;
+  };
+  const candidates = [];
+  effective.forEach((row) => {
+    const names = aliasRowNames(row);
+    const nameKeys = names.map((name) => normalizeName(name));
+    if (parentKey && nameKeys.includes(parentKey)) return;
+    if (nameKeys.some((key) => formNameKeys.has(key))) return;
+    let best = null;
+    names.forEach((name, idx) => {
+      const key = normalizeName(name);
+      if (!key.includes(q)) return;
+      const score =
+        (key === q ? 0 : key.startsWith(q) ? 1 : 2) * 10 +
+        (idx === 0 ? 0 : 1);
+      if (!best || score < best.score) best = { name, score };
+    });
+    if (!best) return;
+    const category = aliasEffectiveCategory(row, effective);
+    candidates.push({
+      canonical: row.canonical,
+      aliases: row.aliases || [],
+      names,
       matchedName: best.name,
       parent: row.parent || "",
       category,
@@ -932,6 +990,8 @@ const state = {
   aliasOpenCategories: new Set(), // 開いているカテゴリ（初期は全部閉じ）
   aliasParentSuggestions: [], // 親入力で表示中の候補
   aliasParentActiveIndex: -1, // 親候補でキーボード選択中の位置
+  aliasChildSuggestions: [], // 親子まとめて登録の子入力で表示中の候補
+  aliasChildActiveIndex: -1, // 子候補でキーボード選択中の位置
   folderOptions: [],
   pantryLowMsg: "",
   pantryLowMsgType: "",
@@ -4541,14 +4601,11 @@ function renderAliasParentSuggestions(force = false) {
   box.innerHTML = candidates
     .map((candidate, idx) => {
       const meta = [];
-      if (candidate.matchedName !== candidate.canonical)
-        meta.push(`別名：${candidate.matchedName}`);
-      else if (candidate.aliases.length)
-        meta.push(candidate.aliases.join("＝"));
-      if (candidate.parent) meta.push(`親：${candidate.parent}`);
+      if (candidate.parent) meta.push(`現在の親：${candidate.parent}`);
+      const names = (candidate.names || [candidate.canonical]).join("＝");
       return `<button type="button" class="alias-parent-option${idx === state.aliasParentActiveIndex ? " is-active" : ""}" id="alias-parent-option-${idx}" role="option" aria-selected="${idx === state.aliasParentActiveIndex}" data-alias-parent-option="${idx}">
         <span class="alias-parent-option-main">
-          <span class="alias-parent-option-name">${esc(candidate.canonical)}</span>
+          <span class="alias-parent-option-name">${esc(names)}</span>
           <span class="alias-parent-option-category">${esc(candidate.category)}</span>
         </span>
         ${meta.length ? `<span class="alias-parent-option-meta">${esc(meta.join("・"))}</span>` : ""}
@@ -4633,6 +4690,183 @@ function bindAliasParentInput() {
   document.addEventListener("pointerdown", (e) => {
     if (!e.target.closest(".alias-parent-combo"))
       closeAliasParentSuggestions();
+  });
+}
+// 親子まとめて登録の子の候補リスト。既存項目は同じ意味の名前を全部並べ、
+// 選ぶとその項目全体を取り込む子としてチップに追加する。
+// 候補に無い未登録名は、通常の追加（ボタン／Enter）でそのまま入れられる。
+let aliasChildCloseTimer = null;
+function closeAliasChildSuggestions() {
+  if (aliasChildCloseTimer) {
+    clearTimeout(aliasChildCloseTimer);
+    aliasChildCloseTimer = null;
+  }
+  state.aliasChildSuggestions = [];
+  state.aliasChildActiveIndex = -1;
+  const input =
+    typeof document !== "undefined" ? $("alias-name-input") : null;
+  const box =
+    typeof document !== "undefined" ? $("alias-child-suggestions") : null;
+  if (box) {
+    box.classList.remove("is-closing");
+    box.hidden = true;
+    box.innerHTML = "";
+  }
+  if (input) {
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+}
+function setAliasChildActiveIndex(index) {
+  const candidates = state.aliasChildSuggestions || [];
+  state.aliasChildActiveIndex = candidates.length
+    ? Math.max(0, Math.min(index, candidates.length - 1))
+    : -1;
+  const input = $("alias-name-input");
+  const box = $("alias-child-suggestions");
+  if (!input || !box) return;
+  box.querySelectorAll(".alias-child-option").forEach((el, idx) => {
+    const active = idx === state.aliasChildActiveIndex;
+    el.classList.toggle("is-active", active);
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) {
+      const boxRect = box.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      if (elRect.top < boxRect.top)
+        box.scrollTop -= boxRect.top - elRect.top;
+      else if (elRect.bottom > boxRect.bottom)
+        box.scrollTop += elRect.bottom - boxRect.bottom;
+    }
+  });
+  if (state.aliasChildActiveIndex >= 0)
+    input.setAttribute(
+      "aria-activedescendant",
+      `alias-child-option-${state.aliasChildActiveIndex}`,
+    );
+  else input.removeAttribute("aria-activedescendant");
+}
+function selectAliasChildSuggestion(index, deferClose = false) {
+  const candidate = (state.aliasChildSuggestions || [])[index];
+  const input = $("alias-name-input");
+  if (!candidate || !input) return;
+  const candidateKeys = new Set(
+    (candidate.names || [candidate.canonical]).map((name) =>
+      normalizeName(name),
+    ),
+  );
+  const alreadyAdded = state.aliasFormNames.some((name) =>
+    candidateKeys.has(normalizeName(name)),
+  );
+  if (!alreadyAdded) state.aliasFormNames.push(candidate.canonical);
+  input.value = "";
+  renderAliasNameChips();
+  if (!deferClose) {
+    closeAliasChildSuggestions();
+    input.focus({ preventScroll: true });
+    return;
+  }
+  const box = $("alias-child-suggestions");
+  state.aliasChildActiveIndex = -1;
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
+  if (box) box.classList.add("is-closing");
+  if (aliasChildCloseTimer) clearTimeout(aliasChildCloseTimer);
+  aliasChildCloseTimer = setTimeout(closeAliasChildSuggestions, 400);
+  input.focus({ preventScroll: true });
+}
+function renderAliasChildSuggestions(force = false) {
+  const input =
+    typeof document !== "undefined" ? $("alias-name-input") : null;
+  const box =
+    typeof document !== "undefined" ? $("alias-child-suggestions") : null;
+  if (!input || !box) return;
+  if (state.aliasFormMode !== "bulk" || !input.value.trim()) {
+    closeAliasChildSuggestions();
+    return;
+  }
+  if (aliasChildCloseTimer && !force) return;
+  if (aliasChildCloseTimer) {
+    clearTimeout(aliasChildCloseTimer);
+    aliasChildCloseTimer = null;
+  }
+  box.classList.remove("is-closing");
+  const candidates = aliasChildCandidates(
+    input.value,
+    state.data.aliases,
+    ($("alias-parent") || {}).value || "",
+    state.aliasFormNames,
+  );
+  state.aliasChildSuggestions = candidates;
+  if (
+    state.aliasChildActiveIndex >= candidates.length ||
+    state.aliasChildActiveIndex < -1
+  )
+    state.aliasChildActiveIndex = -1;
+  if (!candidates.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  box.innerHTML = candidates
+    .map((candidate, idx) => {
+      const meta = ["既存項目を取り込みます"];
+      if (candidate.parent) meta.push(`現在の親：${candidate.parent}`);
+      const names = (candidate.names || [candidate.canonical]).join("＝");
+      return `<button type="button" class="alias-child-option${idx === state.aliasChildActiveIndex ? " is-active" : ""}" id="alias-child-option-${idx}" role="option" aria-selected="${idx === state.aliasChildActiveIndex}" data-alias-child-option="${idx}">
+        <span class="alias-child-option-main">
+          <span class="alias-child-option-name">${esc(names)}</span>
+          <span class="alias-child-option-category">${esc(candidate.category)}</span>
+        </span>
+        <span class="alias-child-option-meta">${esc(meta.join("・"))}</span>
+      </button>`;
+    })
+    .join("");
+  box.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  if (state.aliasChildActiveIndex >= 0)
+    input.setAttribute(
+      "aria-activedescendant",
+      `alias-child-option-${state.aliasChildActiveIndex}`,
+    );
+  else input.removeAttribute("aria-activedescendant");
+  box.querySelectorAll("[data-alias-child-option]").forEach((el) => {
+    const idx = Number(el.dataset.aliasChildOption);
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      selectAliasChildSuggestion(idx, true);
+    });
+    el.addEventListener("pointerup", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("mouseenter", () => setAliasChildActiveIndex(idx));
+  });
+}
+function bindAliasChildInput() {
+  const input = $("alias-name-input");
+  if (!input) return;
+  const box = $("alias-child-suggestions");
+  if (box) {
+    ["pointerdown", "pointerup", "click"].forEach((type) =>
+      box.addEventListener(type, (e) => e.stopPropagation()),
+    );
+  }
+  input.addEventListener("focus", () => renderAliasChildSuggestions());
+  input.addEventListener("click", () => renderAliasChildSuggestions());
+  input.addEventListener("input", () => {
+    state.aliasChildActiveIndex = -1;
+    renderAliasChildSuggestions(true);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".alias-name-combo"))
+      closeAliasChildSuggestions();
   });
 }
 function renderAliases() {
@@ -4754,6 +4988,12 @@ function renderAliasNameChips() {
     .join("");
   if (document.activeElement === $("alias-parent"))
     renderAliasParentSuggestions();
+  const nameInput = $("alias-name-input");
+  if (
+    document.activeElement === nameInput &&
+    nameInput.value.trim()
+  )
+    renderAliasChildSuggestions(true);
   box.querySelectorAll("[data-alias-chip-remove]").forEach((el) => {
     el.addEventListener("click", () => {
       state.aliasFormNames.splice(Number(el.dataset.aliasChipRemove), 1);
@@ -4764,13 +5004,46 @@ function renderAliasNameChips() {
 }
 function addAliasNameChipsFromInput() {
   const input = $("alias-name-input");
-  // カンマ区切りで貼り付けた場合もまとめてチップにする
+  // カンマ区切りで貼り付けた場合もまとめてチップにする。
+  // 親子まとめて登録では、候補に無い未登録名もそのまま追加できる。
   const names = parseAliasNames(input.value);
+  const effective =
+    state.aliasFormMode === "bulk"
+      ? prepareAliasRows(state.data.aliases || [])
+      : [];
   names.forEach((name) => {
-    if (!state.aliasFormNames.includes(name))
-      state.aliasFormNames.push(name);
+    const key = normalizeName(name);
+    if (
+      state.aliasFormNames.some(
+        (added) => normalizeName(added) === key,
+      )
+    )
+      return;
+    if (state.aliasFormMode === "bulk") {
+      // 豚バラ／豚バラ肉のように同じ既存項目の名前が重なったら1件だけにする
+      const existing = effective.find((row) =>
+        aliasRowNames(row).some(
+          (rowName) => normalizeName(rowName) === key,
+        ),
+      );
+      if (existing) {
+        const existingKeys = new Set(
+          aliasRowNames(existing).map((rowName) =>
+            normalizeName(rowName),
+          ),
+        );
+        if (
+          state.aliasFormNames.some((added) =>
+            existingKeys.has(normalizeName(added)),
+          )
+        )
+          return;
+      }
+    }
+    state.aliasFormNames.push(name);
   });
   input.value = "";
+  closeAliasChildSuggestions();
   renderAliasNameChips();
   return names.length > 0;
 }
@@ -4820,6 +5093,7 @@ function setAliasFormMode(mode) {
   if (state.aliasEditingCanonical && mode === "bulk") return;
   state.aliasFormMode = mode === "bulk" ? "bulk" : "single";
   closeAliasParentSuggestions();
+  closeAliasChildSuggestions();
   updateAliasFormModeUI();
   // 入力済みの名前・親はそのまま引き継ぐ。
   // 例: 通常登録で入れた豚こま／豚ロース／豚バラ＋親「豚肉」を、
@@ -4907,6 +5181,7 @@ function resetAliasForm() {
   $("alias-category").value = "";
   $("alias-parent").value = "";
   closeAliasParentSuggestions();
+  closeAliasChildSuggestions();
   updateAliasFormModeUI();
 }
 function startEditAlias(canonical) {
@@ -4924,6 +5199,7 @@ function startEditAlias(canonical) {
     row.category && row.category !== "未分類" ? row.category : "";
   $("alias-parent").value = row.parent || "";
   closeAliasParentSuggestions();
+  closeAliasChildSuggestions();
   updateAliasFormModeUI();
   clearInlineMessage("alias-msg");
   $("alias-name-input").focus();
@@ -5203,8 +5479,40 @@ function init() {
     $("alias-name-input").focus();
   });
   $("alias-name-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.isComposing) {
-      // Enterで名前をチップに追加する（フォーム送信にはしない）
+    if (e.isComposing) return;
+    const childBox = $("alias-child-suggestions");
+    const childOpen =
+      state.aliasFormMode === "bulk" &&
+      childBox &&
+      !childBox.hidden &&
+      !childBox.classList.contains("is-closing") &&
+      state.aliasChildSuggestions.length;
+    if (e.key === "ArrowDown" && state.aliasFormMode === "bulk") {
+      e.preventDefault();
+      if (!childOpen) renderAliasChildSuggestions(true);
+      setAliasChildActiveIndex(state.aliasChildActiveIndex + 1);
+    } else if (e.key === "ArrowUp" && state.aliasFormMode === "bulk") {
+      e.preventDefault();
+      if (!childOpen) renderAliasChildSuggestions(true);
+      setAliasChildActiveIndex(
+        state.aliasChildActiveIndex < 0
+          ? state.aliasChildSuggestions.length - 1
+          : state.aliasChildActiveIndex - 1,
+      );
+    } else if (
+      e.key === "Enter" &&
+      childOpen &&
+      state.aliasChildActiveIndex >= 0
+    ) {
+      e.preventDefault();
+      selectAliasChildSuggestion(state.aliasChildActiveIndex);
+    } else if (e.key === "Escape" && childOpen) {
+      e.preventDefault();
+      closeAliasChildSuggestions();
+    } else if (e.key === "Tab") {
+      closeAliasChildSuggestions();
+    } else if (e.key === "Enter") {
+      // 候補を選んでいなければ、未登録名も含め入力した名前をそのまま追加する
       e.preventDefault();
       addAliasNameChipsFromInput();
     } else if (
@@ -5221,6 +5529,7 @@ function init() {
     clearInlineMessage("alias-msg");
   });
   bindAliasParentInput();
+  bindAliasChildInput();
   bindIngredientNameSuggestions();
   $("alias-search").addEventListener("input", renderAliases);
   $("alias-delete-all").addEventListener("click", deleteAllAliases);
@@ -5512,6 +5821,7 @@ if (typeof module !== "undefined" && module.exports) {
     pantryMatchKeys,
     pantryItemMatchType,
     aliasParentCandidates,
+    aliasChildCandidates,
     aliasNameCandidates,
     isSamePantryItem,
     isPantryIngredient,
