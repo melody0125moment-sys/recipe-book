@@ -703,6 +703,7 @@ const state = {
   // data.aliases は名前の取り合い等をそろえた実効の別名表。
   aliasRows: [],
   aliasEditingCanonical: "", // 表記ゆれタブで編集中の項目（代表表記）
+  aliasFormNames: [], // 表記ゆれフォームでチップ表示中の名前（先頭が代表表記）
   aliasOpenCategories: null, // 開いているカテゴリ（null = 初回は全部開く）
   folderOptions: [],
   pantryLowMsg: "",
@@ -1265,17 +1266,33 @@ function prunePantryFolderPrompt() {
   );
   return setPantryFolderPromptItems(items);
 }
+// 材料に一致した常備材料を、同じ項目での一致（exact）と
+// 親子関係での一致（hierarchical）に分けて返す。
+// 例: 材料「粉チーズ」・常備「粉チーズ」は exact、
+// 材料「パスタ」・常備「パスタ（1.6mm）」（子項目として登録済み）は
+// hierarchical。表示は exact だけなら「常備」、
+// hierarchical があれば「常備※」で展開できる形にする。
+function matchedPantryInfo(name, pantryItems) {
+  const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
+  const exact = [];
+  const hierarchical = [];
+  const ingredientKey = resolveName(name);
+  items.forEach((item) => {
+    const matchName = pantryMatchName(item);
+    if (!namesMatch(matchName, name)) return;
+    const displayName = pantryItemName(item);
+    if (!displayName) return;
+    const list =
+      resolveName(matchName) === ingredientKey ? exact : hierarchical;
+    if (!list.includes(displayName)) list.push(displayName);
+  });
+  return { exact, hierarchical };
+}
 // 材料に一致した常備材料の表示名一覧（例: 材料「パスタ」に対して
 // 常備「パスタ（1.6mm）」が一致すれば ["パスタ（1.6mm）"]）
 function matchedPantryNames(name, pantryItems) {
-  const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
-  const names = [];
-  items.forEach((item) => {
-    if (!namesMatch(pantryMatchName(item), name)) return;
-    const displayName = pantryItemName(item);
-    if (displayName && !names.includes(displayName)) names.push(displayName);
-  });
-  return names;
+  const info = matchedPantryInfo(name, pantryItems);
+  return [...info.exact, ...info.hierarchical];
 }
 function isPantryIngredient(name, pantryItems) {
   return matchedPantryNames(name, pantryItems).length > 0;
@@ -1456,12 +1473,21 @@ function renderFilterTags() {
 }
 
 /* ---------- 詳細 ---------- */
-// 常備材料に一致する材料には「常備※」ボタンを付け、押すと
-// 実際に一致した常備材料の名前（例: 常備：パスタ（1.6mm））を展開表示する
+// 常備材料に一致する材料の表示:
+// - 同じ項目で一致（例: 常備も材料も粉チーズ）なら「常備」バッジのみ
+// - 親子関係で一致（例: 材料「パスタ」・常備「パスタ（1.6mm）」）なら
+//   「常備※」ボタンにし、押すと一致した常備材料の名前を展開表示する
+// - 両方ある場合は「常備※」にして、展開で全部見えるようにする
 let pantryBadgeCounter = 0;
 function pantryMatchHtml(name) {
-  const matched = matchedPantryNames(name);
+  const info = matchedPantryInfo(name);
+  const matched = [...info.exact, ...info.hierarchical];
   if (!matched.length) return { badge: "", panel: "" };
+  if (!info.hierarchical.length)
+    return {
+      badge: `<span class="pantry-badge pantry-badge-static">常備</span>`,
+      panel: "",
+    };
   pantryBadgeCounter += 1;
   const panelId = `pantry-match-${pantryBadgeCounter}`;
   return {
@@ -1484,7 +1510,7 @@ function ingredientSection(title, items, mainById) {
   return `<h3>${title}</h3><ul class="ingredient-list">${lis}</ul>`;
 }
 // 材料セクション。代替（サブ材料）があるメイン材料には「代替可」ボタンを付け、
-// 押すと材料行の下に代替候補（名前＋分量、常備※付き）が展開表示される。
+// 押すと材料行の下に代替候補（名前＋分量、常備表示付き）が展開表示される。
 // 代替先が紐付いていないサブ材料は、消えないようセクション末尾に残す。
 function mainIngredientSection(title, mains, subs, mainById) {
   const subsByMainId = {};
@@ -3366,9 +3392,44 @@ function renderAliases() {
     el.addEventListener("click", () => deleteAlias(el.dataset.aliasDelete));
   });
 }
+// 名前入力はチップ式。1つ入力して追加するとチップとして並び、
+// 先頭のチップが代表表記になる。×で消せる。
+function renderAliasNameChips() {
+  const box = $("alias-name-chips");
+  if (!box) return;
+  box.innerHTML = state.aliasFormNames
+    .map(
+      (name, idx) => `<span class="alias-name-chip${idx === 0 ? " is-canonical" : ""}">
+          ${idx === 0 ? '<span class="alias-chip-mark">代表</span>' : ""}${esc(name)}
+          <button type="button" class="alias-chip-remove" data-alias-chip-remove="${idx}" aria-label="「${esc(name)}」を削除"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </span>`,
+    )
+    .join("");
+  box.querySelectorAll("[data-alias-chip-remove]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.aliasFormNames.splice(Number(el.dataset.aliasChipRemove), 1);
+      renderAliasNameChips();
+      $("alias-name-input").focus();
+    });
+  });
+}
+function addAliasNameChipsFromInput() {
+  const input = $("alias-name-input");
+  // カンマ区切りで貼り付けた場合もまとめてチップにする
+  const names = parseAliasNames(input.value);
+  names.forEach((name) => {
+    if (!state.aliasFormNames.includes(name))
+      state.aliasFormNames.push(name);
+  });
+  input.value = "";
+  renderAliasNameChips();
+  return names.length > 0;
+}
 function resetAliasForm() {
   state.aliasEditingCanonical = "";
-  $("alias-names").value = "";
+  state.aliasFormNames = [];
+  renderAliasNameChips();
+  $("alias-name-input").value = "";
   $("alias-category").value = "";
   renderAliasParentOptions();
   $("alias-parent").value = "";
@@ -3382,7 +3443,9 @@ function startEditAlias(canonical) {
   );
   if (!row) return;
   state.aliasEditingCanonical = row.canonical;
-  $("alias-names").value = aliasRowNames(row).join(", ");
+  state.aliasFormNames = aliasRowNames(row);
+  renderAliasNameChips();
+  $("alias-name-input").value = "";
   $("alias-category").value = row.category || "";
   renderAliasParentOptions();
   $("alias-parent").value = row.parent || "";
@@ -3390,11 +3453,13 @@ function startEditAlias(canonical) {
     '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>保存';
   $("alias-cancel").hidden = false;
   $("alias-msg").textContent = "";
-  $("alias-names").focus();
+  $("alias-name-input").focus();
 }
 async function submitAliasForm(e) {
   e.preventDefault();
-  const names = parseAliasNames($("alias-names").value);
+  // 入力欄に残っている名前も取りこぼさないよう、先にチップへ入れる
+  addAliasNameChipsFromInput();
+  const names = [...state.aliasFormNames];
   const result = validateAliasInput(
     names,
     $("alias-parent").value,
@@ -3645,6 +3710,24 @@ function init() {
 
   preventEnterSubmit($("alias-form"));
   $("alias-form").addEventListener("submit", submitAliasForm);
+  $("alias-name-add").addEventListener("click", () => {
+    addAliasNameChipsFromInput();
+    $("alias-name-input").focus();
+  });
+  $("alias-name-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      // Enterで名前をチップに追加する（フォーム送信にはしない）
+      e.preventDefault();
+      addAliasNameChipsFromInput();
+    } else if (
+      e.key === "Backspace" &&
+      !e.target.value &&
+      state.aliasFormNames.length
+    ) {
+      state.aliasFormNames.pop();
+      renderAliasNameChips();
+    }
+  });
   $("alias-cancel").addEventListener("click", () => {
     resetAliasForm();
     $("alias-msg").textContent = "";
@@ -3917,6 +4000,8 @@ if (typeof module !== "undefined" && module.exports) {
     isSamePantryItem,
     isPantryIngredient,
     matchedPantryNames,
+    matchedPantryInfo,
+    pantryMatchHtml,
     autoAliasCategory,
     aliasCategoryOrder,
     isPantryLow,

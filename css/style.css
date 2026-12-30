@@ -1076,8 +1076,9 @@ legend {
   white-space: nowrap;
   flex: none;
 }
-/* 詳細の材料リストで、常備材料に一致する材料に付く「常備※」ボタン。
-   押すと一致した常備材料の名前が展開表示される */
+/* 詳細の材料リストで、常備材料に一致する材料に付く表示。
+   同じ項目で一致すれば「常備」バッジのみ、親子関係で一致すれば
+   「常備※」ボタンになり、押すと一致した常備材料の名前が展開表示される */
 .pantry-badge {
   display: inline-block;
   vertical-align: 0.12em;
@@ -1092,6 +1093,9 @@ legend {
   padding: 0.02rem 0.45rem;
   white-space: nowrap;
   cursor: pointer;
+}
+.pantry-badge-static {
+  cursor: default;
 }
 .pantry-match-panel {
   padding: 0.25rem 0 0.1rem 1rem;
@@ -1229,6 +1233,61 @@ pre.preview {
 }
 
 /* 表記ゆれ */
+.alias-name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+}
+.alias-name-chips:empty {
+  margin-top: 0;
+}
+.alias-name-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 999px;
+  padding: 0.22rem 0.4rem 0.22rem 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.alias-name-chip.is-canonical {
+  border-color: var(--accent);
+  background: #f6ecdd;
+  font-weight: 600;
+}
+.alias-chip-mark {
+  font-size: 0.68rem;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.alias-chip-remove {
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0.1rem 0.3rem;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+.alias-name-add-row {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+.alias-name-add-row input {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+.alias-name-add-row .btn {
+  flex: none;
+}
 .alias-form-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

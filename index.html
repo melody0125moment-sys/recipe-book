@@ -181,17 +181,26 @@
       <section id="view-aliases" class="view" hidden>
         <div class="card">
           <h2>表記ゆれ</h2>
-          <p class="muted">同じ材料の名前をまとめます。子は親と一致します。</p>
+          <p class="muted">
+            同じ意味の名前をまとめます。親を設定すると、常備にある子の材料で、親の名前のレシピも揃っている扱いになります。
+          </p>
           <form id="alias-form" class="alias-form">
-            <label class="field"
-              >名前（カンマ区切り）
-              <input
-                id="alias-names"
-                type="text"
-                placeholder="名前, 別名"
-                autocomplete="off"
-              />
-            </label>
+            <div class="field">
+              <span class="field-label">名前（最初の名前が代表）</span>
+              <div id="alias-name-chips" class="alias-name-chips"></div>
+              <div class="alias-name-add-row">
+                <input
+                  id="alias-name-input"
+                  type="text"
+                  placeholder="名前を入力"
+                  autocomplete="off"
+                  aria-label="名前を追加"
+                />
+                <button id="alias-name-add" class="btn" type="button">
+                  <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
+                </button>
+              </div>
+            </div>
             <div class="alias-form-row">
               <label class="field"
                 >親
