@@ -1744,6 +1744,7 @@ function openDetail(id) {
     ${historyHtml}
   `;
   $("detail-modal").hidden = false;
+  resetModalScroll("detail");
 
   $("detail-edit").addEventListener("click", () => {
     closeModal("detail");
@@ -2248,6 +2249,7 @@ function openForm(recipe) {
       ),
   );
   $("form-modal").hidden = false;
+  resetModalScroll("form");
 }
 
 function collectFormRecipe() {
@@ -2955,6 +2957,7 @@ async function openShopping(recipeId) {
   const body = $("shopping-body");
   body.innerHTML = '<p class="muted">取得中…</p>';
   $("shopping-modal").hidden = false;
+  resetModalScroll("shopping");
 
   let folders = [];
   let folderNote = "";
@@ -3153,6 +3156,8 @@ async function sendShopping(force) {
 /* ---------- モーダル・画面切り替え ---------- */
 function closeModal(name) {
   $(name + "-modal").hidden = true;
+  updateModalBackToTopVisibility(name);
+  updateBackToTopVisibility();
 }
 function bindCloseButtons(root) {
   (root || document).querySelectorAll("[data-close]").forEach((el) => {
@@ -3170,34 +3175,101 @@ function bindModalEscape() {
     if (!$("detail-modal").hidden) closeModal("detail");
   });
 }
-// 右下の「上部に戻る」ボタン。ある程度スクロールしたら表示し、
+// 右下の「上部に戻る」ボタン。少しスクロールしたら表示し、
 // モーダルが開いている間は隠す（重なり順もモーダルより下）。
+// iOS Safari等で window.scrollY だけでは拾えない場合に備え、
+// documentElement / body のスクロール量も合わせて見る。
+function pageScrollTop() {
+  return Math.max(
+    window.scrollY || 0,
+    document.documentElement ? document.documentElement.scrollTop || 0 : 0,
+    document.body ? document.body.scrollTop || 0 : 0,
+  );
+}
 function updateBackToTopVisibility() {
   const button = $("back-to-top");
   if (!button) return;
   const modalOpen = Array.from(document.querySelectorAll(".modal")).some(
     (modal) => !modal.hidden,
   );
-  button.hidden = modalOpen || window.scrollY < 400;
+  button.hidden = modalOpen || pageScrollTop() < 200;
+}
+// モーダル内の「上部に戻る」ボタン。シートを200px以上
+// スクロールしたら右下に出し、押すとシートの先頭へ戻る。
+function modalSheet(name) {
+  const modal = $(name + "-modal");
+  return modal ? modal.querySelector(".modal-sheet") : null;
+}
+function updateModalBackToTopVisibility(name) {
+  const modal = $(name + "-modal");
+  if (!modal) return;
+  const button = modal.querySelector("[data-modal-back-to-top]");
+  if (!button) return;
+  const sheet = modalSheet(name);
+  button.hidden = modal.hidden || !sheet || sheet.scrollTop < 200;
+}
+// モーダルを開くときは先頭から表示し、ボタンは出さない
+// （前回閉じたときのスクロール位置を引き継がない）。
+function resetModalScroll(name) {
+  const sheet = modalSheet(name);
+  if (sheet) sheet.scrollTop = 0;
+  updateModalBackToTopVisibility(name);
+}
+function scrollBehavior() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
 }
 function bindBackToTop() {
   const button = $("back-to-top");
   if (!button) return;
   button.addEventListener("click", () => {
-    const reduceMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+    const behavior = scrollBehavior();
+    window.scrollTo({ top: 0, behavior });
+    if (document.documentElement)
+      document.documentElement.scrollTo({ top: 0, behavior });
+    if (document.body) document.body.scrollTo({ top: 0, behavior });
   });
+  // スクロール対象がwindow以外でも拾えるよう、document側でも捕捉する
   window.addEventListener("scroll", updateBackToTopVisibility, {
     passive: true,
   });
+  document.addEventListener("scroll", updateBackToTopVisibility, {
+    passive: true,
+    capture: true,
+  });
   window.addEventListener("resize", updateBackToTopVisibility);
+  window.addEventListener("orientationchange", updateBackToTopVisibility);
+  if (window.visualViewport)
+    window.visualViewport.addEventListener(
+      "resize",
+      updateBackToTopVisibility,
+    );
   document.querySelectorAll(".modal").forEach((modal) => {
-    new MutationObserver(updateBackToTopVisibility).observe(modal, {
+    const name = modal.id.replace(/-modal$/, "");
+    const sheet = modal.querySelector(".modal-sheet");
+    const modalButton = modal.querySelector("[data-modal-back-to-top]");
+    if (sheet) {
+      sheet.addEventListener(
+        "scroll",
+        () => updateModalBackToTopVisibility(name),
+        { passive: true },
+      );
+    }
+    if (modalButton) {
+      modalButton.addEventListener("click", () => {
+        const target = modalSheet(name);
+        if (target) target.scrollTo({ top: 0, behavior: scrollBehavior() });
+      });
+    }
+    new MutationObserver(() => {
+      updateBackToTopVisibility();
+      updateModalBackToTopVisibility(name);
+    }).observe(modal, {
       attributes: true,
       attributeFilter: ["hidden"],
     });
+    updateModalBackToTopVisibility(name);
   });
   updateBackToTopVisibility();
 }
@@ -3260,6 +3332,7 @@ function refreshOpenDetail() {
   if (saved.status && $("detail-plan-status"))
     $("detail-plan-status").value = saved.status;
   if (sheet) sheet.scrollTop = scrollTop;
+  updateModalBackToTopVisibility("detail");
 }
 
 /* ---------- 常備材料 ---------- */
