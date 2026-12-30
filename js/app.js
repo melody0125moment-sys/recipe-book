@@ -462,7 +462,9 @@ const LS = {
   mock: "recipebook_mock_v1",
 };
 const state = {
-  env: "dev", // 'dev' | 'prod'
+  env: "dev", // 'dev' | 'prod'（アプリ側の環境）
+  gasEnv: "", // GASが名乗る環境（list応答の env。古いGASでは空）
+  envMismatch: false, // アプリ側とGAS側の環境が食い違っているか
   gasUrl: "",
   isMock: true,
   data: { recipes: [], plans: [], aliases: [], pantry: [], settings: {} },
@@ -476,6 +478,9 @@ const state = {
   detailRecipeId: "",
   shoppingRecipeId: "",
 };
+// 登録・編集フォームで選んだ写真（縮小済みdataURL）。
+// 保存時にGASへアップロードするか、モックではそのまま photoUrl に入れる。
+let pendingPhoto = null; // { dataUrl, mimeType, name, bytes } | null
 
 function detectEnv() {
   const override = localStorage.getItem(LS.envOverride) || "auto";
@@ -494,6 +499,51 @@ function gasUrlFor(env) {
   return (
     localStorage.getItem(env === "dev" ? LS.gasDev : LS.gasProd) || ""
   ).trim();
+}
+
+// GASが名乗る環境を正規化する。dev/prod 以外（未設定・古いGAS）は空として扱う。
+function normalizeGasEnv(value) {
+  const v = String(value == null ? "" : value)
+    .trim()
+    .toLowerCase();
+  return v === "dev" || v === "prod" ? v : "";
+}
+// アプリ側の環境とGAS側の環境が食い違うか。
+// GAS側が名乗らない（空）場合は後方互換のため不一致にしない。
+function checkEnvMismatch(appEnv, gasEnv) {
+  const g = normalizeGasEnv(gasEnv);
+  return !!g && g !== appEnv;
+}
+function envLabel(env) {
+  return env === "prod" ? "本番" : "開発";
+}
+function envMismatchMessage() {
+  return `警告：${envLabel(state.env)}用の画面ですが、接続先は${envLabel(state.gasEnv)}用のGASです。設定画面でURLを確認してください。取り違え防止のため、保存と送信は止めています。`;
+}
+// 本番環境なのにGAS URL未設定でモック（サンプル）表示になっているか。
+// 開発環境のモックは通常の確認用なので警告しない。
+// GAS URL設定済みで通信に失敗してサンプル表示になった場合は対象外
+// （その場合は読み込み失敗のメッセージが別に出る）。
+function checkProdMock(env, isMock, gasUrl) {
+  return env === "prod" && !!isMock && !String(gasUrl || "").trim();
+}
+function prodMockMessage() {
+  return "本番用の画面ですが、GASのURLが未設定のためサンプルデータを表示しています。設定画面で本番用GASのURLを入力してください。";
+}
+// 環境が食い違っている間は保存系の操作を止める（読み取りは許可する）。
+function assertEnvWritable() {
+  if (state.envMismatch) throw new Error(envMismatchMessage());
+}
+function renderEnvWarning() {
+  const el = typeof document !== "undefined" ? $("env-warning") : null;
+  if (!el) return;
+  const message = state.envMismatch
+    ? envMismatchMessage()
+    : checkProdMock(state.env, state.isMock, state.gasUrl)
+      ? prodMockMessage()
+      : "";
+  el.hidden = !message;
+  el.textContent = message;
 }
 
 /* ---------- 日付ユーティリティ ---------- */
@@ -584,11 +634,18 @@ async function loadData() {
   state.env = detectEnv();
   state.gasUrl = gasUrlFor(state.env);
   state.isMock = !state.gasUrl;
+  state.gasEnv = "";
+  state.envMismatch = false;
   renderEnvBadge();
+  renderEnvWarning();
   if (state.isMock) {
     state.data = loadMock();
   } else {
     const data = await gasGet({ action: "list" });
+    // GASが名乗る環境（スクリプトプロパティ ENV）とアプリ側を比べる。
+    // 古いGASで env が返らない場合は警告なしで従来通り動く。
+    state.gasEnv = normalizeGasEnv(data.env);
+    state.envMismatch = checkEnvMismatch(state.env, state.gasEnv);
     state.data = {
       recipes: data.recipes || [],
       plans: data.plans || [],
@@ -603,6 +660,7 @@ async function loadData() {
 }
 
 async function apiSaveRecipe(recipe) {
+  assertEnvWritable();
   if (state.isMock) {
     const idx = state.data.recipes.findIndex((r) => r.id === recipe.id);
     if (idx >= 0) state.data.recipes[idx] = recipe;
@@ -615,6 +673,7 @@ async function apiSaveRecipe(recipe) {
   return res;
 }
 async function apiDeleteRecipe(id) {
+  assertEnvWritable();
   if (state.isMock) {
     state.data.recipes = state.data.recipes.filter((r) => r.id !== id);
     state.data.plans = state.data.plans.filter((p) => p.recipeId !== id);
@@ -626,6 +685,7 @@ async function apiDeleteRecipe(id) {
   return res;
 }
 async function apiSavePlan(plan) {
+  assertEnvWritable();
   if (state.isMock) {
     const idx = state.data.plans.findIndex((p) => p.id === plan.id);
     if (idx >= 0) state.data.plans[idx] = plan;
@@ -638,6 +698,7 @@ async function apiSavePlan(plan) {
   return res;
 }
 async function apiDeletePlan(id) {
+  assertEnvWritable();
   if (state.isMock) {
     state.data.plans = state.data.plans.filter((p) => p.id !== id);
     saveMock();
@@ -657,6 +718,7 @@ function isSamePantryItem(item, name, matchName) {
   );
 }
 async function apiSavePantry(name, matchName, low) {
+  assertEnvWritable();
   const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
     const existing = state.data.pantry.find((item) =>
@@ -685,6 +747,7 @@ async function apiSetPantryLow(name, matchName, low) {
   return apiSavePantry(name, matchName, !!low);
 }
 async function apiSaveSettings(settings) {
+  assertEnvWritable();
   if (state.isMock) {
     state.data.settings = { ...(state.data.settings || {}), ...settings };
     saveMock();
@@ -707,6 +770,7 @@ async function loadShoppingFolders() {
   return state.folderOptions;
 }
 async function apiSendPantryLow(name, matchName) {
+  assertEnvWritable();
   const settings = state.data.settings || {};
   const payload = {
     name,
@@ -721,6 +785,7 @@ async function apiSendPantryLow(name, matchName) {
   return gasPost("sendPantryLow", payload);
 }
 async function apiDeletePantry(name, matchName) {
+  assertEnvWritable();
   const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
     state.data.pantry = state.data.pantry.filter(
@@ -1292,7 +1357,23 @@ function openForm(recipe) {
   $("f-id").value = recipe ? recipe.id : "";
   $("f-url").value = recipe ? recipe.url || "" : "";
   $("f-title").value = recipe ? recipe.title : "";
-  $("f-photo").value = recipe ? recipe.photoUrl || "" : "";
+  // 写真: dataURL（モックで保存した写真）はURL欄には入れず、選択済み写真として扱う。
+  // GAS接続時にそのまま保存すれば、ドライブへアップロードされてURLに置き換わる。
+  clearPendingPhoto();
+  setPhotoMsg("");
+  const existingPhoto = recipe ? recipe.photoUrl || "" : "";
+  if (existingPhoto.startsWith("data:")) {
+    pendingPhoto = {
+      dataUrl: existingPhoto,
+      mimeType: "image/jpeg",
+      name: "photo.jpg",
+      bytes: dataUrlBytes(existingPhoto),
+    };
+    $("f-photo").value = "";
+    setPhotoMsg("登録済みの写真です。別の写真を選ぶと差し替わります。");
+  } else {
+    $("f-photo").value = existingPhoto;
+  }
   $("f-type").value = recipe ? recipe.type || "主菜" : "主菜";
   $("f-author").value = recipe ? recipe.author || "" : "";
   // 目安時間: 選択肢に無い既存値（例40分）は一時的な選択肢を足して壊れないようにする
@@ -1436,16 +1517,115 @@ function collectFormRecipe() {
   };
 }
 
+/* ---------- 写真アップロード ---------- */
+const PHOTO_MAX_SIZE = 1000; // 長辺の最大px
+const PHOTO_JPEG_QUALITY = 0.82;
+// モック（localStorage）保存時の警告しきい値。dataURLの文字数で見る。
+const PHOTO_MOCK_WARN_CHARS = 800000;
+
+function dataUrlBytes(dataUrl) {
+  const base64 = String(dataUrl || "").split(",")[1] || "";
+  return Math.floor((base64.length * 3) / 4);
+}
+function formatBytes(bytes) {
+  if (!bytes) return "0KB";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + "KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + "MB";
+}
+
+// 画像ファイルを長辺1000px・JPEGに縮小してdataURLにする。
+// EXIFの回転情報は createImageBitmap の imageOrientation: "from-image" で反映する。
+// 対応していないブラウザでは通常の読み込みに落とす（その場合は横向きになることがある）。
+async function resizeImageFile(file) {
+  if (!file || !String(file.type || "").startsWith("image/"))
+    throw new Error("画像ファイルを選んでください");
+  let bitmap = null;
+  let objectUrl = "";
+  try {
+    if (typeof createImageBitmap === "function") {
+      try {
+        bitmap = await createImageBitmap(file, {
+          imageOrientation: "from-image",
+        });
+      } catch (_) {
+        bitmap = await createImageBitmap(file);
+      }
+    } else {
+      objectUrl = URL.createObjectURL(file);
+      bitmap = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("画像を読み込めませんでした"));
+        img.src = objectUrl;
+      });
+    }
+    const srcW = bitmap.width || bitmap.naturalWidth;
+    const srcH = bitmap.height || bitmap.naturalHeight;
+    if (!srcW || !srcH) throw new Error("画像の大きさが取得できませんでした");
+    const scale = Math.min(1, PHOTO_MAX_SIZE / Math.max(srcW, srcH));
+    const width = Math.max(1, Math.round(srcW * scale));
+    const height = Math.max(1, Math.round(srcH * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    // PNG等の透明部分がJPEGで黒くならないよう白で塗る
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL("image/jpeg", PHOTO_JPEG_QUALITY);
+    return {
+      dataUrl,
+      mimeType: "image/jpeg",
+      name: file.name || "photo.jpg",
+      width,
+      height,
+      bytes: dataUrlBytes(dataUrl),
+    };
+  } finally {
+    if (bitmap && typeof bitmap.close === "function") bitmap.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function setPhotoMsg(msg) {
+  const el = $("f-photo-msg");
+  if (el) el.textContent = msg || "";
+}
+function clearPendingPhoto() {
+  pendingPhoto = null;
+  const fileInput = $("f-photo-file");
+  if (fileInput) fileInput.value = "";
+}
 function updatePhotoPreview() {
   const url = $("f-photo").value.trim();
+  const src = pendingPhoto ? pendingPhoto.dataUrl : url;
   const img = $("f-photo-preview");
-  if (url) {
-    img.src = url;
+  if (src) {
+    img.src = src;
     img.hidden = false;
   } else {
     img.hidden = true;
     img.removeAttribute("src");
   }
+  const removeBtn = $("f-photo-remove");
+  if (removeBtn) removeBtn.hidden = !src;
+}
+
+// 選んだ写真をGASへ送ってドライブに保存し、表示用URLを受け取る。
+// 失敗したら例外を投げ、呼び出し側でレシピ保存自体を止める。
+async function apiUploadPhoto(photo) {
+  assertEnvWritable();
+  const base64 = String(photo.dataUrl || "").split(",")[1] || "";
+  if (!base64) throw new Error("写真データがありません");
+  const res = await gasPost("uploadPhoto", {
+    base64,
+    mimeType: photo.mimeType || "image/jpeg",
+    fileName: photo.name || "photo.jpg",
+  });
+  const url = res.photoUrl || res.url || "";
+  if (!url) throw new Error("写真のURLが取得できませんでした");
+  return url;
 }
 
 /* ---------- 常備材料 ---------- */
@@ -1711,6 +1891,7 @@ async function openShopping(recipeId) {
 
   body.innerHTML = `
     <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）の材料を送ります。分量は換算せず、そのまま送ります。常備材料は最初からチェックを外してあります。家にあるものもチェックを外してください。サブ材料・＋α材料は必要なものだけチェックしてください。</p>
+    ${state.envMismatch ? `<p class="env-warning">${esc(envMismatchMessage())}</p>` : ""}
     ${state.env === "dev" ? '<p class="status-msg">開発環境のため、実際には送信せずプレビューだけ表示します。</p>' : ""}
     ${folderNote ? `<p class="muted">${esc(folderNote)}</p>` : ""}
     <label class="field">送り先フォルダ
@@ -1735,6 +1916,14 @@ async function openShopping(recipeId) {
 async function sendShopping(force) {
   const recipe = recipeById(state.shoppingRecipeId);
   if (!recipe) return;
+  try {
+    assertEnvWritable();
+  } catch (err) {
+    const result = $("shopping-result");
+    if (result)
+      result.innerHTML = `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`;
+    return;
+  }
   const ingredients = recipe.ingredients || [];
   const mainById = {};
   ingredients
@@ -1833,6 +2022,7 @@ function switchView(view) {
 }
 function renderAll() {
   renderEnvBadge();
+  renderEnvWarning();
   renderIngredientDatalist();
   renderPantryFolderSetting();
   renderPantry();
@@ -2237,7 +2427,41 @@ function init() {
   document.querySelectorAll("[data-add-row]").forEach((el) => {
     el.addEventListener("click", () => addIngredientRow(el.dataset.addRow));
   });
-  $("f-photo").addEventListener("input", updatePhotoPreview);
+  $("f-photo").addEventListener("input", () => {
+    // URLを手で直したら、選択済みの写真ファイルは取り消してURLを優先する
+    if (pendingPhoto) {
+      clearPendingPhoto();
+      setPhotoMsg("");
+    }
+    updatePhotoPreview();
+  });
+  $("f-photo-file").addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    setPhotoMsg("写真を読み込み中…");
+    try {
+      const photo = await resizeImageFile(file);
+      pendingPhoto = photo;
+      $("f-photo").value = "";
+      updatePhotoPreview();
+      let msg = `写真を選択しました（${photo.width}×${photo.height}px、約${formatBytes(photo.bytes)}）。保存すると${state.isMock ? "この端末内に保存されます" : "Googleドライブに保存されます"}。`;
+      if (state.isMock && photo.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
+        msg +=
+          " サイズが大きいため、端末内の保存容量（localStorage）を圧迫する可能性があります。";
+      }
+      setPhotoMsg(msg);
+    } catch (err) {
+      clearPendingPhoto();
+      updatePhotoPreview();
+      setPhotoMsg("写真を読み込めませんでした: " + err.message);
+    }
+  });
+  $("f-photo-remove").addEventListener("click", () => {
+    clearPendingPhoto();
+    $("f-photo").value = "";
+    setPhotoMsg("");
+    updatePhotoPreview();
+  });
   $("f-fetch-meta").addEventListener("click", async () => {
     const url = $("f-url").value.trim();
     const msg = $("f-meta-msg");
@@ -2255,7 +2479,7 @@ function init() {
       const res = await gasPost("fetchMeta", { url });
       if (res.title && !$("f-title").value.trim())
         $("f-title").value = res.title;
-      if (res.image && !$("f-photo").value.trim()) {
+      if (res.image && !$("f-photo").value.trim() && !pendingPhoto) {
         $("f-photo").value = res.image;
         updatePhotoPreview();
       }
@@ -2275,13 +2499,36 @@ function init() {
       alert("タイトルを入力してください");
       return;
     }
+    const submitBtn = $("f-submit");
+    if (submitBtn) submitBtn.disabled = true;
     try {
+      // 環境の取り違え時は、写真アップロードも含めて保存を止める
+      assertEnvWritable();
+      if (pendingPhoto) {
+        if (state.isMock) {
+          // モックでは縮小済みdataURLをそのまま保存して見た目確認できるようにする
+          if (pendingPhoto.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
+            setPhotoMsg(
+              `写真のサイズが大きい（約${formatBytes(pendingPhoto.bytes)}）ため、端末内の保存容量を圧迫する可能性があります。`,
+            );
+          }
+          recipe.photoUrl = pendingPhoto.dataUrl;
+        } else {
+          setPhotoMsg("写真をGoogleドライブへアップロード中…");
+          // アップロードに失敗したら例外で止まり、レシピは保存されない
+          recipe.photoUrl = await apiUploadPhoto(pendingPhoto);
+        }
+      }
       await apiSaveRecipe(recipe);
+      clearPendingPhoto();
+      setPhotoMsg("");
       closeModal("form");
       renderAll();
       showStatus("保存しました");
     } catch (err) {
       alert("保存エラー: " + err.message);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -2312,10 +2559,19 @@ function init() {
         url + (url.includes("?") ? "&" : "?") + "action=list",
       );
       const data = await res.json();
-      $("settings-msg").textContent =
-        data && !data.error
-          ? `接続OK（レシピ ${(data.recipes || []).length}件）`
-          : "応答はありましたがエラーでした: " + (data && data.error);
+      if (data && !data.error) {
+        const gasEnv = normalizeGasEnv(data.env);
+        $("settings-msg").textContent =
+          `接続OK（レシピ ${(data.recipes || []).length}件）` +
+          (gasEnv
+            ? checkEnvMismatch(env, gasEnv)
+              ? `。ただし警告：${envLabel(env)}用の画面ですが、接続先は${envLabel(gasEnv)}用のGASです。URLを確認してください。`
+              : `。接続先は${envLabel(gasEnv)}用で合っています。`
+            : "。接続先の環境は確認できませんでした（古いGASの可能性があります）。");
+      } else {
+        $("settings-msg").textContent =
+          "応答はありましたがエラーでした: " + (data && data.error);
+      }
     } catch (err) {
       $("settings-msg").textContent = "接続できませんでした: " + err.message;
     }
@@ -2376,6 +2632,8 @@ function init() {
     );
     // 失敗時も画面が真っ白にならないようサンプルで表示
     state.isMock = true;
+    state.gasEnv = "";
+    state.envMismatch = false;
     state.data = loadMock();
     buildAliasMap(state.data.aliases);
     renderAll();
@@ -2404,6 +2662,10 @@ if (typeof module !== "undefined" && module.exports) {
     isArumonoOk,
     mainIngredientSection,
     sortPlans,
+    normalizeGasEnv,
+    checkEnvMismatch,
+    checkProdMock,
+    dataUrlBytes,
     MEALS,
     SEED_ALIASES,
   };

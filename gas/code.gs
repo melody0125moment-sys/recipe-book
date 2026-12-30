@@ -13,6 +13,14 @@
  *    （実行ユーザー: 自分 / アクセスできるユーザー: 全員）
  * 6. 発行されたURLを、アプリの設定画面に貼る（開発用・本番用を間違えないこと）
  *
+ * 写真アップロードについて:
+ * - アプリで選んだ写真は、Googleドライブのフォルダ
+ *   （開発用: recipe-book-photos-dev / 本番用: recipe-book-photos-prod、無ければ自動作成）
+ *   に保存され、レシピには表示用URLだけが入る。
+ * - 保存した写真ファイルは「リンクを知っている人が閲覧できる」共有設定になる
+ *   （アプリの画面で表示するために必要）。フォルダ自体は共有されない。
+ * - 初めて写真を保存するときに、ドライブへのアクセス許可が追加で求められることがある。
+ *
  * コードを直したときは、貼り直したあと
  * デプロイ > デプロイを管理 > 編集 > 新しいバージョン で再デプロイすること。
  * （新しいデプロイを作るとURLが変わってしまう）
@@ -253,6 +261,12 @@ function doPost(e) {
         return json_(
           withLock_(function () {
             return sendPantryLow_(payload);
+          }),
+        );
+      case "uploadPhoto":
+        return json_(
+          withLock_(function () {
+            return uploadPhoto_(payload);
           }),
         );
       case "fetchMeta":
@@ -609,6 +623,65 @@ function saveSettings_(payload) {
     }
   });
   return { ok: true, settings: readSettings_() };
+}
+
+/* ---------- 写真アップロード（Googleドライブ） ---------- */
+// アプリで選んで縮小した写真（base64）を、環境ごとのドライブフォルダに保存し、
+// 表示用URLを返す。レシピの photoUrl にはこのURLだけが入る。
+// 保存したファイルは「リンクを知っている人が閲覧できる」共有設定になる。
+function uploadPhoto_(payload) {
+  var base64 = String(payload.base64 || "");
+  // dataURL形式で来た場合は接頭辞を外す
+  var comma = base64.indexOf(",");
+  if (base64.indexOf("data:") === 0 && comma >= 0)
+    base64 = base64.slice(comma + 1);
+  base64 = base64.replace(/\s/g, "");
+  if (!base64) throw new Error("写真データがありません");
+  // base64文字列の長さで簡易サイズ検証（約6MB相当まで）
+  if (base64.length > 8 * 1024 * 1024)
+    throw new Error("写真が大きすぎます。もう少し小さい写真を選んでください");
+  var mimeType = String(payload.mimeType || "image/jpeg").toLowerCase();
+  var extensions = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  if (!extensions[mimeType])
+    throw new Error("対応していない画像形式です: " + mimeType);
+  var bytes;
+  try {
+    bytes = Utilities.base64Decode(base64);
+  } catch (err) {
+    throw new Error("写真データを読み取れませんでした");
+  }
+  if (!bytes || !bytes.length) throw new Error("写真データが空です");
+  if (bytes.length > 5 * 1024 * 1024)
+    throw new Error("写真が大きすぎます。もう少し小さい写真を選んでください");
+
+  // 環境ごとにフォルダを分ける（開発用と本番用で写真が混ざらないように）
+  var folderName =
+    prop_("ENV") === "prod"
+      ? "recipe-book-photos-prod"
+      : "recipe-book-photos-dev";
+  var folders = DriveApp.getFoldersByName(folderName);
+  var folder = folders.hasNext()
+    ? folders.next()
+    : DriveApp.createFolder(folderName);
+
+  var stamp = Utilities.formatDate(
+    new Date(),
+    "Asia/Tokyo",
+    "yyyyMMdd-HHmmss",
+  );
+  var fileName =
+    stamp + "-" + Utilities.getUuid().slice(0, 8) + "." + extensions[mimeType];
+  var blob = Utilities.newBlob(bytes, mimeType, fileName);
+  var file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  var fileId = file.getId();
+  var url = "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1000";
+  return { ok: true, fileId: fileId, url: url, photoUrl: url };
 }
 
 /* ---------- レシピURLからタイトル・写真を取得 ---------- */

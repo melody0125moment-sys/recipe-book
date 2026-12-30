@@ -167,6 +167,16 @@ legend {
   border-radius: 8px;
   padding: 0.6rem 0.9rem;
 }
+/* 開発/本番の接続先取り違え警告（常時表示） */
+.env-warning {
+  background: #fbe3e0;
+  border: 2px solid #c0392b;
+  color: #7b1d12;
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+  font-weight: 700;
+  line-height: 1.6;
+}
 
 .btn {
   display: inline-flex;
@@ -602,6 +612,28 @@ legend {
   border-radius: 8px;
   margin: -0.4rem 0 1rem;
   display: block;
+}
+.field-label {
+  display: block;
+  margin-bottom: 0.3rem;
+}
+.photo-actions {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.photo-actions .btn {
+  cursor: pointer;
+}
+.photo-url-field {
+  margin-top: 0.6rem;
+}
+#f-photo-msg {
+  margin: 0.4rem 0 0;
+}
+#f-photo-msg:empty {
+  display: none;
 }
 .ingredient-row {
   display: grid;
