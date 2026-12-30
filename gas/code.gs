@@ -7,7 +7,9 @@
  * 3. 関数 setupSheets を1回実行して、シートと見出し・別名初期データを作る
  * 4. プロジェクトの設定 > スクリプトプロパティに以下を設定する
  *    - ENV : 開発用は "dev"、本番用は "prod"
- *    - SHOPPING_GAS_URL : shopping-memo の GAS WebアプリURL（本番用のみでOK）
+ *    - SHOPPING_GAS_URL : shopping-memo の GAS WebアプリURL
+ *      （開発用・本番用の両方に設定する。開発用はフォルダ一覧の取得と、
+ *        名前に「テスト」を含むフォルダへの送信テストに必要）
  *    - SHOPPING_OWNER_ID : shopping-memo 側で必要な場合のみ（任意）
  * 5. デプロイ > 新しいデプロイ > ウェブアプリ
  *    （実行ユーザー: 自分 / アクセスできるユーザー: 全員）
@@ -352,9 +354,21 @@ function upsertRow_(name, id, rowValues) {
 function deleteRowsWhere_(name, columnIndex, value) {
   var sheet = sheet_(name);
   var values = sheet.getDataRange().getValues();
-  for (var i = values.length - 1; i >= 1; i--) {
-    if (String(values[i][columnIndex]) === String(value))
-      sheet.deleteRow(i + 1);
+  // 対象行を集め、連続している分はまとめて消す
+  // （deleteRowを1行ずつ呼ぶと材料が多いレシピで遅くなるため）
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][columnIndex]) === String(value)) rows.push(i + 1);
+  }
+  for (var j = rows.length - 1; j >= 0; ) {
+    var end = rows[j];
+    var start = end;
+    while (j > 0 && rows[j - 1] === start - 1) {
+      j--;
+      start = rows[j];
+    }
+    sheet.deleteRows(start, end - start + 1);
+    j--;
   }
 }
 
@@ -465,8 +479,9 @@ function saveRecipe_(payload) {
   ]);
   deleteRowsWhere_("ingredients", 1, id); // recipeId列
   var sheet = sheet_("ingredients");
-  (r.ingredients || []).forEach(function (ing, idx) {
-    sheet.appendRow([
+  // 材料はappendRowを繰り返さず、まとめて1回で書き込む（高速化）
+  var ingredientRows = (r.ingredients || []).map(function (ing, idx) {
+    return [
       ing.id || Utilities.getUuid(),
       id,
       ing.kind || "main",
@@ -474,9 +489,20 @@ function saveRecipe_(payload) {
       ing.amount || "",
       ing.subForId || "",
       idx,
-    ]);
+    ];
   });
-  return { ok: true, id: id };
+  if (ingredientRows.length) {
+    sheet
+      .getRange(sheet.getLastRow() + 1, 1, ingredientRows.length, 7)
+      .setValues(ingredientRows);
+  }
+  // フロントは保存後に全件再取得しないため、確定した日付を応答に含める
+  return {
+    ok: true,
+    id: id,
+    createdAt: r.createdAt || today,
+    updatedAt: today,
+  };
 }
 
 function deleteRecipe_(payload) {
@@ -485,7 +511,7 @@ function deleteRecipe_(payload) {
   deleteRowsWhere_("recipes", 0, id);
   deleteRowsWhere_("ingredients", 1, id);
   deleteRowsWhere_("plans", 1, id);
-  return { ok: true };
+  return { ok: true, id: id };
 }
 
 /* ---------- 予定・記録 ---------- */
@@ -506,7 +532,7 @@ function savePlan_(payload) {
 function deletePlan_(payload) {
   if (!payload.id) throw new Error("idがありません");
   deleteRowsWhere_("plans", 0, payload.id);
-  return { ok: true };
+  return { ok: true, id: payload.id };
 }
 
 /* ---------- 常備材料 ---------- */
@@ -558,6 +584,7 @@ function savePantry_(payload) {
       ok: true,
       name: name,
       matchName: matchName || rowMatch,
+      createdAt: dateStr_(values[i][1]),
       low: hasLow
         ? !!payload.low
         : parseLow_(lowCol >= 0 ? values[i][lowCol] : ""),
@@ -570,6 +597,7 @@ function savePantry_(payload) {
     ok: true,
     name: name,
     matchName: matchName,
+    createdAt: today,
     low: hasLow ? !!payload.low : false,
     duplicate: false,
   };
@@ -622,7 +650,13 @@ function saveSettings_(payload) {
       values.push([key, value]);
     }
   });
-  return { ok: true, settings: readSettings_() };
+  // 保存した分だけ返す（フロントが既存設定へマージする）。
+  // 全件読み直しを避けて応答を速くするため。
+  var saved = {};
+  Object.keys(incoming).forEach(function (key) {
+    saved[key] = String(incoming[key] == null ? "" : incoming[key]);
+  });
+  return { ok: true, settings: saved };
 }
 
 /* ---------- 写真アップロード（Googleドライブ） ---------- */
@@ -751,6 +785,22 @@ function shoppingUrl_() {
     throw new Error("スクリプトプロパティ SHOPPING_GAS_URL が未設定です");
   return url;
 }
+// shopping-memo側に開発環境が無いため、開発環境（ENV=dev）からの実送信は
+// 名前に「テスト」を含むフォルダ宛てだけ許可する（誤送信防止のGAS側ガード）。
+// 判定は payload の folderName で行い、渡っていない場合は止める。
+function isTestFolderName_(name) {
+  return String(name || "").indexOf("テスト") >= 0;
+}
+function assertShoppingSendAllowed_(folderName) {
+  if (prop_("ENV") === "dev" && !isTestFolderName_(folderName)) {
+    throw new Error(
+      "開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。" +
+        "送り先「" +
+        (String(folderName || "").trim() || "(フォルダ名なし)") +
+        "」は対象外のため、送信を止めました。",
+    );
+  }
+}
 function shoppingGet_() {
   var res = UrlFetchApp.fetch(shoppingUrl_(), { muteHttpExceptions: true });
   var data = JSON.parse(res.getContentText());
@@ -759,8 +809,9 @@ function shoppingGet_() {
   return data;
 }
 function shoppingPost_(action, payload) {
-  var ownerId = prop_("SHOPPING_OWNER_ID");
-  if (ownerId && payload && !payload.ownerId) payload.ownerId = ownerId;
+  // shopping-memo側フロントの既定ownerIdに合わせる（プロパティで上書き可）
+  var ownerId = prop_("SHOPPING_OWNER_ID") || "owner_main";
+  if (payload && !payload.ownerId) payload.ownerId = ownerId;
   var res = UrlFetchApp.fetch(shoppingUrl_(), {
     method: "post",
     contentType: "text/plain;charset=utf-8",
@@ -789,31 +840,64 @@ function shoppingFolders_() {
   return { ok: true, folders: folders };
 }
 
-// 送信アイテム名の先頭に付ける区分（フロントの shoppingKindPrefix と同じ表記）
-function shoppingKindPrefix_(kind, subForName) {
-  if (kind === "sub")
-    return subForName ? "【代替：" + subForName + "】" : "【代替】";
-  if (kind === "plus") return "【＋α】";
-  return "【必須】";
-}
+// shopping-memoは「フォルダ > メモ（買い物カード1枚）> アイテム」の構造で、
+// 一覧カードの名前と重要度はメモ内の先頭アイテムで決まる（shopping-memo側
+// js/memo-list.js の renderMemoCardsHtml_、js/create.js の直接メモ作成が
+// 「メモ名＝アイテム名、アイテム1件」で作っている）。
+// そのため材料は1件ごとにメモを作り、レシピ名と区分はメモ欄（note / memo）
+// に入れる。アイテム名に【必須】等の区分は付けない。
 function shoppingItemName_(item) {
-  // kind と name が渡っていれば区分付きで組み立て直す。
-  // 旧形式（itemNameのみ）の場合はそのまま使う。
-  if (item.kind && item.name) {
-    var prefix = shoppingKindPrefix_(item.kind, item.subForName || "");
-    return item.amount
-      ? prefix + item.name + " " + item.amount
-      : prefix + item.name;
+  if (item.name) {
+    return item.amount ? item.name + " " + item.amount : String(item.name);
   }
-  return String(item.itemName || "");
+  // 旧形式（itemNameのみ）の場合は区分プレフィックスを外して使う
+  return String(item.itemName || "").replace(/^【[^】]*】/, "");
 }
-function shoppingItemMemo_(item) {
+function shoppingKindText_(item) {
   if (item.memo) return String(item.memo);
   if (item.kind === "sub")
     return item.subForName ? item.subForName + "の代替" : "サブ材料";
   if (item.kind === "plus") return "＋α材料";
   if (item.kind === "main") return "必須材料";
   return "";
+}
+function shoppingPriority_(item) {
+  var p = String((item && item.priority) || "").trim();
+  if (p === "高" || p === "中" || p === "低") return p;
+  if (item && item.kind === "sub") return "中";
+  if (item && item.kind === "plus") return "低";
+  return "高";
+}
+// 材料1件分のメモ＋アイテムを作る。メモ名＝アイテム名（shopping-memoの
+// 直接メモと同じ形）。戻り値は作成したメモID。
+function createShoppingMemoItem_(folderId, itemName, note, priority, memoText) {
+  var memoRes = shoppingPost_("createMemo", {
+    folderId: folderId,
+    title: itemName,
+    note: note || "",
+  });
+  var memoId =
+    memoRes.createdMemoId || (memoRes.memo && memoRes.memo.memoId) || "";
+  if (!memoId && memoRes.memos) {
+    var created = memoRes.memos.filter(function (m) {
+      return (
+        String(m.folderId || "") === String(folderId) &&
+        String(m.title || "") === itemName
+      );
+    });
+    if (created.length) memoId = created[created.length - 1].memoId;
+  }
+  if (!memoId) throw new Error("shopping-memoのメモIDが取得できませんでした");
+  shoppingPost_("saveShoppingItem", {
+    memoId: memoId,
+    itemName: itemName,
+    priority: priority,
+    buyPlace: "",
+    dueDate: "",
+    productUrl: "",
+    memo: memoText || "",
+  });
+  return memoId;
 }
 
 function sendToShopping_(payload) {
@@ -835,58 +919,41 @@ function sendToShopping_(payload) {
   if (!items.length) throw new Error("送る材料がありません");
   var title = String(payload.title || "レシピ").trim();
 
-  // 開発環境では実送信しない（二重ガードのGAS側）
-  if (prop_("ENV") === "dev") {
-    return { ok: true, preview: true, title: title, itemCount: items.length };
-  }
+  // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）
+  assertShoppingSendAllowed_(payload.folderName);
 
-  // 同名メモの重複チェック
+  // 同じレシピの材料が既に送られていないか確認する
+  // （新形式: noteに「レシピ：タイトル」、旧形式: レシピ名のメモ自体）
   if (!payload.force) {
     var data = shoppingGet_();
+    var notePrefix = "レシピ：" + title;
     var exists = (data.memos || []).some(function (m) {
+      if (String(m.folderId || "") !== String(payload.folderId)) return false;
       return (
-        String(m.folderId || "") === String(payload.folderId) &&
+        String(m.note || "").indexOf(notePrefix) === 0 ||
         String(m.title || "") === title
       );
     });
     if (exists) return { ok: false, duplicate: true, title: title };
   }
 
-  var memoRes = shoppingPost_("createMemo", {
-    folderId: payload.folderId,
-    title: title,
-    note: payload.note || "",
+  var memoIds = items.map(function (item) {
+    var kindText = shoppingKindText_(item);
+    var note = "レシピ：" + title + (kindText ? "／" + kindText : "");
+    return createShoppingMemoItem_(
+      payload.folderId,
+      shoppingItemName_(item),
+      note,
+      shoppingPriority_(item),
+      note,
+    );
   });
-  var memoId =
-    memoRes.createdMemoId || (memoRes.memo && memoRes.memo.memoId) || "";
-  if (!memoId && memoRes.memos) {
-    var created = memoRes.memos.filter(function (m) {
-      return (
-        String(m.folderId || "") === String(payload.folderId) &&
-        String(m.title || "") === title
-      );
-    });
-    if (created.length) memoId = created[created.length - 1].memoId;
-  }
-  if (!memoId) throw new Error("shopping-memoのメモIDが取得できませんでした");
-
-  items.forEach(function (item) {
-    shoppingPost_("saveShoppingItem", {
-      memoId: memoId,
-      itemName: shoppingItemName_(item),
-      priority: "中",
-      buyPlace: "",
-      dueDate: "",
-      productUrl: "",
-      memo: shoppingItemMemo_(item),
-    });
-  });
-  return { ok: true, memoId: memoId, itemCount: items.length };
+  return { ok: true, memoIds: memoIds, itemCount: items.length };
 }
 
 /* ---------- 常備材料「なくなりそう」の補充送信 ---------- */
-// 補充先フォルダの中の「常備材料」メモへ、表示名そのままのアイテムを追加する。
-// メモが無ければ作り、同じアイテムが既にあれば重複追加しない。
+// 補充先フォルダへ、表示名そのままのメモ＋アイテムを1件作る（重要度：高）。
+// 同じ材料が既に送られていれば重複追加しない。
 // 「十分」に戻したときにメモ側のアイテムを消す処理は無い（買い物メモ側でチェックする運用）。
 function sendPantryLow_(payload) {
   var name = String(payload.name || "").trim();
@@ -898,79 +965,62 @@ function sendPantryLow_(payload) {
     throw new Error(
       "常備材料の補充先フォルダが未設定です。設定画面で選んでください",
     );
-  var title = "常備材料";
+  var note = "常備材料の補充";
 
-  // 開発環境では実送信しない（二重ガードのGAS側）
-  if (prop_("ENV") === "dev") {
+  // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）。
+  // 判定は payload の folderName で行う（設定値へのフォールバックでは判定しない）。
+  assertShoppingSendAllowed_(payload.folderName);
+
+  var data = shoppingGet_();
+  var memos = data.memos || [];
+  // 新形式: 材料名のメモ（noteが「常備材料の補充」）
+  var exists = memos.some(function (m) {
+    return (
+      String(m.folderId || "") === folderId &&
+      String(m.title || "") === name &&
+      String(m.note || "").indexOf(note) === 0
+    );
+  });
+  // 旧形式: 「常備材料」メモの中に同じアイテムがある場合も重複とみなす
+  if (!exists) {
+    var legacyMemoIds = memos
+      .filter(function (m) {
+        return (
+          String(m.folderId || "") === folderId &&
+          String(m.title || "") === "常備材料"
+        );
+      })
+      .map(function (m) {
+        return String(m.memoId || m.id || "");
+      });
+    exists = (data.items || []).some(function (item) {
+      var itemName = String(item.itemName || item.name || "").trim();
+      return (
+        legacyMemoIds.indexOf(String(item.memoId || "")) >= 0 &&
+        itemName === name
+      );
+    });
+  }
+  if (exists) {
     return {
       ok: true,
-      preview: true,
-      title: title,
+      alreadyExists: true,
+      title: name,
       folderId: folderId,
       folderName: folderName,
       itemName: name,
+      priority: "高",
     };
   }
 
-  var data = shoppingGet_();
-  var memo = (data.memos || []).filter(function (m) {
-    return (
-      String(m.folderId || "") === folderId && String(m.title || "") === title
-    );
-  })[0];
-  var memoId = memo ? String(memo.memoId || memo.id || "") : "";
-
-  if (memoId) {
-    var exists = (data.items || []).some(function (item) {
-      var itemName = String(item.itemName || item.name || "").trim();
-      return String(item.memoId || "") === memoId && itemName === name;
-    });
-    if (exists) {
-      return {
-        ok: true,
-        alreadyExists: true,
-        memoId: memoId,
-        title: title,
-        folderId: folderId,
-        folderName: folderName,
-        itemName: name,
-      };
-    }
-  } else {
-    var memoRes = shoppingPost_("createMemo", {
-      folderId: folderId,
-      title: title,
-      note: "",
-    });
-    memoId =
-      memoRes.createdMemoId || (memoRes.memo && memoRes.memo.memoId) || "";
-    if (!memoId && memoRes.memos) {
-      var created = memoRes.memos.filter(function (m) {
-        return (
-          String(m.folderId || "") === folderId &&
-          String(m.title || "") === title
-        );
-      });
-      if (created.length) memoId = created[created.length - 1].memoId;
-    }
-    if (!memoId) throw new Error("shopping-memoのメモIDが取得できませんでした");
-  }
-
-  shoppingPost_("saveShoppingItem", {
-    memoId: memoId,
-    itemName: name,
-    priority: "中",
-    buyPlace: "",
-    dueDate: "",
-    productUrl: "",
-    memo: "常備材料の補充",
-  });
+  var memoId = createShoppingMemoItem_(folderId, name, note, "高", note);
   return {
     ok: true,
     memoId: memoId,
-    title: title,
+    title: name,
     folderId: folderId,
     folderName: folderName,
     itemName: name,
+    priority: "高",
   };
 }

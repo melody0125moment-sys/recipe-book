@@ -13,6 +13,11 @@
 * {
   box-sizing: border-box;
 }
+html,
+body {
+  /* iOS Safariで要素がはみ出すと横に揺れるため、ページ全体でも横スクロールを防ぐ */
+  overflow-x: clip;
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -20,6 +25,29 @@ body {
   font-family:
     "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans JP", sans-serif;
   line-height: 1.6;
+  /* 前週／翌週などの連打でダブルタップ拡大しないようにする。
+     ピンチ拡大自体は禁止しない。 */
+  touch-action: manipulation;
+}
+button,
+input,
+select,
+textarea,
+a,
+label,
+[role="button"] {
+  touch-action: manipulation;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 h1 {
   font-size: 1.25rem;
@@ -43,6 +71,8 @@ textarea {
 input,
 select,
 textarea {
+  /* iOS Safariで入力時に自動拡大しないよう16px以上にする */
+  font-size: 16px;
   width: 100%;
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--border);
@@ -55,6 +85,22 @@ select:focus,
 textarea:focus {
   outline: 2px solid #e8c9b8;
   border-color: var(--accent);
+}
+img {
+  max-width: 100%;
+}
+/* iOS Safariの日付入力は固有の最小幅が大きく、枠からはみ出して
+   モーダルが横に動く原因になるため、幅を親に収める */
+input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.4em;
 }
 fieldset {
   border: 1px solid var(--border);
@@ -91,18 +137,13 @@ legend {
   flex-wrap: wrap;
 }
 .env-badge {
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 0.1rem 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  padding: 0.15rem 0.7rem;
   border-radius: 999px;
-  background: #f3e2d3;
-  color: var(--accent-dark);
-  border: 1px solid #e3c3ab;
-}
-.env-badge.prod {
-  background: #e2ecda;
-  color: #3f5a33;
-  border-color: #c2d4b2;
+  background: #b4552d;
+  color: #fff;
+  border: 2px solid #8f3f1f;
 }
 .mode-badge {
   font-size: 0.72rem;
@@ -136,6 +177,26 @@ legend {
 .tab.is-active {
   color: var(--accent-dark);
   border-bottom-color: var(--accent);
+}
+@media (max-width: 640px) {
+  /* スマホ幅では4タブすべてが収まるよう、均等幅で文字と余白を詰める */
+  .tabs {
+    padding: 0 0.25rem;
+    gap: 0;
+    overflow-x: hidden;
+  }
+  .tab {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.55rem 0.1rem;
+    font-size: 0.85rem;
+    letter-spacing: -0.02em;
+  }
+  .tab i {
+    font-size: 0.9em;
+  }
 }
 
 .container {
@@ -235,8 +296,10 @@ legend {
 /* 予定・記録の日付変更 */
 .plan-date-input {
   width: auto;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.3rem 0.5rem;
-  font-size: 0.9rem;
+  font-size: 16px;
 }
 
 .filters input[type="search"] {
@@ -244,12 +307,15 @@ legend {
 }
 .filter-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.6rem;
+}
+.filter-row select {
+  min-width: 0;
 }
 @media (max-width: 560px) {
   .filter-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .chip-row {
@@ -280,22 +346,31 @@ legend {
   color: inherit;
   opacity: 0.7;
 }
-.chip .chip-warn {
+.chip .chip-low {
   margin-left: 0.35rem;
   color: inherit;
   opacity: 0.45;
 }
-.chip .chip-warn:hover,
-.chip .chip-warn:focus-visible {
+.chip .chip-low:hover,
+.chip .chip-low:focus-visible {
   opacity: 0.9;
 }
 .chip.is-low {
   background: #fff3cd;
   border-color: #e6c65c;
 }
-.chip.is-low .chip-warn {
+.chip.is-low .chip-low {
   color: #b8860b;
   opacity: 1;
+}
+.chip.is-pending {
+  opacity: 0.75;
+}
+.chip.is-pending .chip-low {
+  opacity: 1;
+}
+.chip button:disabled {
+  cursor: wait !important;
 }
 .pantry-low-label {
   margin-left: 0.35rem;
@@ -417,14 +492,34 @@ legend {
   padding: 0.05rem 0.55rem;
 }
 
+/* 常備材料の追加は2段組み。1段目に材料名、2段目に照合名と追加ボタン。
+   材料名と照合名は同じ列に入れて、枠の横幅を揃える */
 .pantry-input-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 22rem) auto;
+  justify-content: start;
   gap: 0.6rem;
-  flex-wrap: wrap;
 }
 .pantry-input-row input {
-  flex: 1 1 140px;
   min-width: 0;
+}
+#pantry-input {
+  grid-column: 1;
+  grid-row: 1;
+}
+#pantry-match-input {
+  grid-column: 1;
+  grid-row: 2;
+}
+.pantry-input-row .btn {
+  grid-column: 2;
+  grid-row: 2;
+  padding: 0.5rem 0.8rem;
+}
+@media (max-width: 640px) {
+  .pantry-input-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
 }
 .pantry-match {
   opacity: 0.65;
@@ -463,12 +558,89 @@ legend {
 }
 
 .calendar-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+.calendar-period {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  gap: 0.4rem;
+  min-width: 0;
 }
-.calendar-head h2 {
-  margin: 0;
+.calendar-head .cal-period-select {
+  /* 入力時拡大防止のため16pxを維持する */
+  font-size: 16px;
+  width: auto;
+  max-width: 100%;
+  padding: 0.45rem 0.55rem;
+  font-weight: 700;
+  text-align: center;
+}
+.cal-ym {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.calendar-head .cal-year-select {
+  flex: 0 1 5.4rem;
+  padding-left: 0.35rem;
+  padding-right: 0.35rem;
+}
+.calendar-head .cal-month-select {
+  flex: 0 1 3.9rem;
+  padding-left: 0.35rem;
+  padding-right: 0.35rem;
+}
+.cal-ym-suffix {
+  font-weight: 700;
+  flex: none;
+}
+.calendar-head .cal-week-select {
+  flex: 0 1 13.5rem;
+}
+.calendar-head .cal-period-select[hidden] {
+  display: none;
+}
+.calendar-head .btn {
+  flex: none;
+  padding: 0.5rem 0.5rem;
+}
+@media (max-width: 640px) {
+  .calendar-head {
+    grid-template-areas:
+      "prev month next"
+      "week week week";
+  }
+  #cal-prev {
+    grid-area: prev;
+  }
+  #cal-next {
+    grid-area: next;
+  }
+  /* 年月は前週／翌週の間、週はその下の行に置いて窮屈にしない */
+  .calendar-period {
+    display: contents;
+  }
+  .cal-ym {
+    grid-area: month;
+    justify-self: center;
+    max-width: 100%;
+  }
+  .calendar-head .cal-year-select {
+    width: 5.4rem;
+  }
+  .calendar-head .cal-month-select {
+    width: 3.9rem;
+  }
+  .calendar-head .cal-week-select {
+    grid-area: week;
+    justify-self: center;
+    width: min(100%, 15rem);
+  }
 }
 .calendar-legend {
   display: flex;
@@ -495,7 +667,7 @@ legend {
 }
 .calendar-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
 }
 .cal-dow {
@@ -505,6 +677,10 @@ legend {
   padding: 0.2rem 0;
 }
 .cal-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
   min-height: 64px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -525,8 +701,11 @@ legend {
   background: #fdf3ea;
 }
 .cal-day-num {
+  display: block;
+  text-align: center;
   font-size: 0.8rem;
   font-weight: 700;
+  line-height: 1.3;
 }
 .cal-entry {
   display: block;
@@ -555,28 +734,145 @@ legend {
     font-size: 0.6rem;
   }
 }
+/* スマホ幅では週表示を1日1行の横書きリストにする */
+.calendar-grid.is-week {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.calendar-grid.is-week .cal-cell {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 52px;
+  padding: 0.45rem 0.7rem;
+}
+.cal-week-label {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  min-width: 3.6rem;
+}
+.cal-week-dow {
+  font-weight: 700;
+}
+.cal-week-num {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.cal-week-entries {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.calendar-grid.is-week .cal-entry {
+  font-size: 0.85rem;
+  line-height: 1.4;
+  padding: 0.12rem 0.45rem;
+  margin-top: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .day-entry {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.5rem 0.7rem;
   flex-wrap: wrap;
-  padding: 0.5rem 0;
+  padding: 0.65rem 0;
   border-bottom: 1px solid var(--border);
 }
 .day-entry .grow {
   flex: 1;
-  min-width: 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.day-add {
-  display: grid;
-  grid-template-columns: 1fr auto auto auto;
-  gap: 0.6rem;
-  margin-top: 0.9rem;
+.day-entry select,
+.day-entry input,
+.day-entry .btn {
+  min-width: 0;
+  max-width: 100%;
 }
-@media (max-width: 560px) {
-  .day-add {
-    grid-template-columns: 1fr;
+/* カレンダーのその日の詳細:
+   1行目に料理名とそのすぐ隣にステータス、2行目に日付・時間帯・詳細・
+   買い物へ・削除を並べる。スマホ幅では2行目を日付・時間帯だけにし、
+   詳細・買い物へ・削除を3行目に1行で並べる。
+   タイトルが縦に折れないよう overflow-wrap: anywhere は付けない */
+.day-panel-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.7rem;
+}
+.day-entry-title {
+  min-width: 0;
+  max-width: 22rem;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.day-panel-entry .day-entry-status-select {
+  flex: none;
+  width: auto;
+}
+.day-entry-break {
+  display: block;
+  flex-basis: 100%;
+  height: 0;
+}
+.day-panel-entry .plan-date-input {
+  flex: 0 1 11rem;
+  width: auto;
+}
+.day-panel-entry .plan-meal-select {
+  flex: 0 1 7.5rem;
+  width: auto;
+}
+.day-entry-detail,
+.day-entry-shopping,
+.day-entry-delete {
+  flex: none;
+  white-space: nowrap;
+}
+.day-entry-break-mobile {
+  display: none;
+}
+@media (max-width: 640px) {
+  .day-entry-title {
+    max-width: none;
   }
+  .day-panel-entry .plan-date-input {
+    flex: 1 1 8rem;
+  }
+  .day-panel-entry .plan-meal-select {
+    flex: 0 1 7rem;
+  }
+  .day-entry-break-mobile {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
+  }
+}
+/* 詳細モーダルの履歴: 日付欄・時間帯欄・ステータス欄・削除を1行に並べ、
+   スマホ幅では折り返して詰まらないようにする */
+.history-entry {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.7rem 0;
+}
+.history-entry .plan-date-input {
+  flex: 1 1 9.5rem;
+  width: auto;
+}
+.history-entry .plan-meal-select,
+.history-entry .plan-status-select {
+  flex: 1 1 6.5rem;
+  width: auto;
+}
+.history-entry .history-delete {
+  flex: none;
+  margin-left: auto;
+  padding: 0.35rem 0.55rem;
 }
 
 .field {
@@ -593,11 +889,14 @@ legend {
 }
 .field-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
 }
 .field-row-3 {
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.field-row .field {
+  min-width: 0;
 }
 .inline-row {
   display: flex;
@@ -606,6 +905,11 @@ legend {
 }
 .inline-row input {
   margin-top: 0;
+  flex: 1;
+  min-width: 0;
+}
+.inline-row .btn {
+  flex: none;
 }
 .photo-preview {
   max-width: 220px;
@@ -637,17 +941,20 @@ legend {
 }
 .ingredient-row {
   display: grid;
-  grid-template-columns: 1fr 130px auto;
+  grid-template-columns: minmax(0, 1fr) 130px auto;
   gap: 0.5rem;
   margin-bottom: 0.5rem;
 }
 .ingredient-row.sub {
-  grid-template-columns: 1fr 1fr 110px auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px auto;
+}
+.ingredient-row > * {
+  min-width: 0;
 }
 @media (max-width: 560px) {
   .ingredient-row,
   .ingredient-row.sub {
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   }
   .ingredient-row.sub .sub-for {
     grid-column: 1 / -1;
@@ -660,6 +967,36 @@ legend {
   width: 2.4rem;
   cursor: pointer;
   color: var(--muted);
+}
+
+/* どのタブでも右下に出る「上部に戻る」ボタン（モーダルより下の重なり順） */
+.back-to-top {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border: 1px solid var(--accent-dark);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(51, 44, 36, 0.28);
+  cursor: pointer;
+  font-size: 1.05rem;
+}
+.back-to-top:hover {
+  background: var(--accent-dark);
+}
+.back-to-top:focus-visible {
+  outline: 3px solid #e8c9b8;
+  outline-offset: 2px;
+}
+.back-to-top[hidden] {
+  display: none;
 }
 
 .modal {
@@ -678,11 +1015,27 @@ legend {
   top: 4vh;
   transform: translateX(-50%);
   width: min(680px, calc(100vw - 1.2rem));
+  max-width: calc(100vw - 1.2rem);
   max-height: 92vh;
   overflow-y: auto;
+  /* 中の要素がはみ出しても横スクロール・横揺れさせない */
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface);
   border-radius: 16px;
   padding: 1.2rem 1.2rem 1.6rem;
+}
+.modal-sheet > *,
+#detail-body,
+#shopping-body {
+  min-width: 0;
+  max-width: 100%;
+}
+#detail-body h2,
+#detail-body p,
+#shopping-body p {
+  overflow-wrap: anywhere;
 }
 .modal-close {
   position: absolute;
@@ -713,9 +1066,14 @@ legend {
   padding: 0.32rem 0;
   border-bottom: 1px dashed var(--border);
 }
+.ingredient-list li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .ingredient-list .amount {
   color: var(--muted);
   white-space: nowrap;
+  flex: none;
 }
 /* 詳細の材料リストで、常備材料に一致する材料に付く小さなバッジ */
 .pantry-badge {
@@ -738,6 +1096,13 @@ legend {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
+}
+.ingredient-line > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ingredient-line .amount {
+  flex: none;
 }
 .sub-toggle {
   display: inline-flex;
@@ -778,13 +1143,17 @@ legend {
 }
 .plan-form {
   display: grid;
-  grid-template-columns: 1fr auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 0.6rem;
   margin-top: 0.6rem;
 }
+.plan-form > * {
+  min-width: 0;
+  max-width: 100%;
+}
 @media (max-width: 560px) {
   .plan-form {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .shopping-item {
@@ -796,13 +1165,25 @@ legend {
 }
 .shopping-item input[type="checkbox"] {
   width: auto;
+  flex: none;
 }
 .shopping-item .grow {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .shopping-item .kind {
   font-size: 0.75rem;
   color: var(--muted);
+  white-space: nowrap;
+}
+.shopping-item select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  flex: none;
+  font-size: 16px;
+  padding: 0.25rem 0.4rem;
 }
 pre.preview {
   background: #f6f0e4;
@@ -810,6 +1191,7 @@ pre.preview {
   border-radius: 8px;
   padding: 0.8rem;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 0.85rem;
 }
 
@@ -826,9 +1208,12 @@ pre.preview {
 .tag-auto i {
   margin-right: 0.25rem;
 }
-/* 時間帯の変更 */
-.plan-meal-select {
+/* 時間帯・ステータスの変更 */
+.plan-meal-select,
+.plan-status-select {
   width: auto;
+  min-width: 0;
+  max-width: 100%;
   padding: 0.3rem 0.5rem;
-  font-size: 0.9rem;
+  font-size: 16px;
 }

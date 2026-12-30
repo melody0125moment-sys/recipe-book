@@ -9,6 +9,10 @@
     <title>Recipe Book</title>
     <meta name="theme-color" content="#b4552d" />
     <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Recipe Book" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon.svg" />
     <link
@@ -22,7 +26,7 @@
       <div class="header-inner">
         <div class="title-wrap">
           <h1>Recipe Book</h1>
-          <span id="env-badge" class="env-badge">開発</span>
+          <span id="env-badge" class="env-badge" hidden>開発</span>
           <span id="mode-badge" class="mode-badge" hidden>サンプル</span>
         </div>
         <button id="btn-add" class="btn btn-primary" type="button">
@@ -56,7 +60,7 @@
           <input
             id="search-input"
             type="search"
-            placeholder="キーワード・材料名・開発者で検索"
+            placeholder="検索"
             autocomplete="off"
           />
           <div class="filter-row">
@@ -83,7 +87,7 @@
         <p id="list-count" class="muted"></p>
         <div id="recipe-grid" class="recipe-grid"></div>
         <p id="list-empty" class="empty" hidden>
-          条件に合うレシピがありません。
+          レシピがありません。
         </p>
       </section>
 
@@ -91,24 +95,14 @@
       <section id="view-pantry" class="view" hidden>
         <div class="card">
           <h2>常備材料</h2>
-          <p class="muted">
-            いつも家にある材料を登録しておくと、材料が全部揃うレシピには「ありものでOK」バッジが付き、
-            下に常備材料だけで作れるもの・あと少しで作れるものが並びます。
-            買い物へ送るときも、常備材料は最初からチェックが外れた状態になります。
-            「パスタ（1.6mm）」のように細かく書いても大丈夫です。表示名はそのまま残し、
-            レシピの材料とは「照合名」（括弧書きを除いた名前。葱・玉葱は代表表記のねぎ・玉ねぎ）で比べます。
-            照合名は自動で入りますが、手で直すこともできます。
-            サブ材料で代用できる場合も「揃っている」扱いです。
-            警告アイコンを押すと「なくなりそう」になり、設定画面で選んだ補充先フォルダの
-            「常備材料」メモへ自動で送られます（開発環境・サンプルではプレビューのみ）。
-            買ってきたら警告アイコンをもう一度押して「十分」に戻してください。
-          </p>
+          <p class="muted">常にある材料を登録。カート＋で補充リストへ。</p>
           <div class="pantry-input-row">
             <input
               id="pantry-input"
               type="text"
               list="ingredient-names"
               placeholder="材料名"
+              title="例：パスタ（1.6mm）"
               aria-label="常備材料の名前"
               autocomplete="off"
             />
@@ -116,7 +110,8 @@
               id="pantry-match-input"
               type="text"
               list="ingredient-names"
-              placeholder="照合名"
+              placeholder="照合名（自動）"
+              title="照合に使う名前（自動入力・編集可）"
               aria-label="常備材料の照合名"
               autocomplete="off"
             />
@@ -138,7 +133,31 @@
             <button id="cal-prev" class="btn btn-ghost" type="button">
               <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>前月
             </button>
-            <h2 id="cal-title"></h2>
+            <div class="calendar-period">
+              <span class="cal-ym">
+                <label class="sr-only" for="cal-year-select">表示する年</label>
+                <select
+                  id="cal-year-select"
+                  class="cal-period-select cal-year-select"
+                  aria-label="表示する年"
+                ></select
+                ><span class="cal-ym-suffix" aria-hidden="true">年</span>
+                <label class="sr-only" for="cal-month-select">表示する月</label>
+                <select
+                  id="cal-month-select"
+                  class="cal-period-select cal-month-select"
+                  aria-label="表示する月"
+                ></select
+                ><span class="cal-ym-suffix" aria-hidden="true">月</span>
+              </span>
+              <label class="sr-only" for="cal-week-select">表示する週</label>
+              <select
+                id="cal-week-select"
+                class="cal-period-select cal-week-select"
+                aria-label="表示する週"
+                hidden
+              ></select>
+            </div>
             <button id="cal-next" class="btn btn-ghost" type="button">
               翌月<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
             </button>
@@ -152,40 +171,20 @@
         <div id="day-panel" class="card" hidden>
           <h3 id="day-title"></h3>
           <div id="day-entries"></div>
-          <form id="day-add-form" class="day-add">
-            <select id="day-recipe" aria-label="レシピ"></select>
-            <select id="day-meal" aria-label="時間帯">
-              <option value="">時間帯：未設定</option>
-              <option value="朝">朝</option>
-              <option value="ブランチ">ブランチ</option>
-              <option value="昼">昼</option>
-              <option value="夜">夜</option>
-            </select>
-            <select id="day-status" aria-label="区分">
-              <option value="planned">作る予定</option>
-              <option value="cooked">作った</option>
-            </select>
-            <button class="btn btn-primary" type="submit">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>この日に追加
-            </button>
-          </form>
         </div>
       </section>
 
       <!-- 設定 -->
       <section id="view-settings" class="view" hidden>
         <div class="card">
-          <h2>接続設定</h2>
-          <p class="muted">
-            GASのURLはこの端末にだけ保存され、GitHubには入りません。ローカル（localhost
-            / ファイル）では開発用、公開サイトでは本番用を自動で使います。
-          </p>
+          <h2>接続</h2>
+          <p class="muted">URLはこの端末だけに保存。</p>
           <label class="field"
-            >環境の切り替え
+            >環境
             <select id="env-override">
               <option value="auto">自動</option>
-              <option value="dev">開発用を強制</option>
-              <option value="prod">本番用を強制</option>
+              <option value="dev">開発</option>
+              <option value="prod">本番</option>
             </select>
           </label>
           <label class="field"
@@ -209,21 +208,19 @@
           <div class="btn-row">
             <button id="settings-save" class="btn btn-primary" type="button">
               <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i
-              >保存して読み直す
+              >保存
             </button>
             <button id="settings-test" class="btn" type="button">
-              <i class="fa-solid fa-plug" aria-hidden="true"></i>接続テスト
+              <i class="fa-solid fa-plug" aria-hidden="true"></i>接続確認
             </button>
           </div>
           <p id="settings-msg" class="muted"></p>
         </div>
         <div class="card">
-          <h2>常備材料の補充先</h2>
+          <h2>補充先</h2>
           <p class="muted">
-            常備材料を「なくなりそう」にしたときに、shopping-memoのどのフォルダへ送るかを選びます。
-            選んだフォルダの中に「常備材料」というメモが作られ、そこへアイテムが追加されます。
-            この設定はスプレッドシートに保存されるので、端末が変わっても共通です
-            （サンプルモードではこの端末内に保存されます）。
+            「なくなりそう」の送り先。<br />
+            開発では「テスト」フォルダのみ送信可。
           </p>
           <label class="field"
             >補充先フォルダ
@@ -234,24 +231,20 @@
           <div class="btn-row">
             <button id="pantry-folder-load" class="btn" type="button">
               <i class="fa-solid fa-folder-open" aria-hidden="true"></i
-              >フォルダ一覧を取得
+              >フォルダ取得
             </button>
             <button id="pantry-folder-save" class="btn btn-primary" type="button">
               <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i
-              >補充先を保存
+              >保存
             </button>
           </div>
           <p id="pantry-folder-msg" class="muted"></p>
         </div>
         <div class="card">
-          <h2>サンプルデータ</h2>
-          <p class="muted">
-            GAS
-            URLが未設定の環境では、サンプルデータで画面が動きます（登録・編集もこの端末内に保存されます）。
-          </p>
+          <h2>サンプル</h2>
           <button id="mock-reset" class="btn" type="button">
             <i class="fa-solid fa-rotate-left" aria-hidden="true"></i
-            >サンプルデータを初期状態に戻す
+            >サンプルを初期化
           </button>
         </div>
       </section>
@@ -293,7 +286,7 @@
             <span class="inline-row">
               <input id="f-url" type="url" placeholder="https://..." />
               <button id="f-fetch-meta" class="btn" type="button">
-                タイトル・写真を取得
+                自動取得
               </button>
             </span>
           </label>
@@ -315,7 +308,7 @@
             />
           </label>
           <div class="field">
-            <span class="field-label">出来上がり写真</span>
+            <span class="field-label">写真</span>
             <div class="photo-actions">
               <label class="btn" for="f-photo-file">
                 <i class="fa-solid fa-image" aria-hidden="true"></i>写真を選ぶ
@@ -333,7 +326,7 @@
                 hidden
               >
                 <i class="fa-solid fa-trash-can" aria-hidden="true"></i
-                >写真を外す
+                >外す
               </button>
             </div>
             <p id="f-photo-msg" class="muted"></p>
@@ -366,21 +359,21 @@
             <legend id="f-main-legend">材料（2人前）</legend>
             <div id="f-main-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="main">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>材料＋
             </button>
           </fieldset>
           <fieldset class="field">
-            <legend>サブ材料（代替できるもの）</legend>
+            <legend>サブ材料</legend>
             <div id="f-sub-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="sub">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>サブ材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>サブ材料＋
             </button>
           </fieldset>
           <fieldset class="field">
-            <legend>＋α材料（あってもいいもの）</legend>
+            <legend>＋α材料</legend>
             <div id="f-plus-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="plus">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>＋α材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>＋α材料＋
             </button>
           </fieldset>
 
@@ -389,12 +382,11 @@
             <textarea
               id="f-memo"
               rows="3"
-              placeholder="味付けの調整など"
             ></textarea>
           </label>
           <div class="btn-row">
             <button id="f-submit" class="btn btn-primary" type="submit">
-              <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>保存する
+              <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>保存
             </button>
             <button class="btn" type="button" data-close="form">
               <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
@@ -416,10 +408,21 @@
         >
           <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
-        <h2>shopping-memoへ送る</h2>
+        <h2>買い物へ送る</h2>
         <div id="shopping-body"></div>
       </div>
     </div>
+
+    <button
+      id="back-to-top"
+      class="back-to-top"
+      type="button"
+      aria-label="上部に戻る"
+      title="上部に戻る"
+      hidden
+    >
+      <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+    </button>
 
     <datalist id="ingredient-names"></datalist>
     <script src="js/app.js"></script>
