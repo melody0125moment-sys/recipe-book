@@ -1076,18 +1076,27 @@ legend {
   white-space: nowrap;
   flex: none;
 }
-/* 詳細の材料リストで、常備材料に一致する材料に付く小さなバッジ */
+/* 詳細の材料リストで、常備材料に一致する材料に付く「常備※」ボタン。
+   押すと一致した常備材料の名前が展開表示される */
 .pantry-badge {
   display: inline-block;
   vertical-align: 0.12em;
   margin-left: 0.4rem;
+  font: inherit;
   font-size: 0.68rem;
   line-height: 1.5;
   background: #e2ecda;
   color: #3f5a33;
+  border: 1px solid #c4d6b8;
   border-radius: 999px;
   padding: 0.02rem 0.45rem;
   white-space: nowrap;
+  cursor: pointer;
+}
+.pantry-match-panel {
+  padding: 0.25rem 0 0.1rem 1rem;
+  font-size: 0.92em;
+  color: #3f5a33;
 }
 /* 代替（サブ材料）があるメイン材料の「代替可」ボタンと展開表示 */
 .ingredient-list li.ingredient-item {

@@ -195,9 +195,13 @@
             <div class="alias-form-row">
               <label class="field"
                 >親
-                <select id="alias-parent">
-                  <option value="">なし</option>
-                </select>
+                <input
+                  id="alias-parent"
+                  type="text"
+                  list="alias-parents"
+                  placeholder="なし"
+                  autocomplete="off"
+                />
               </label>
               <label class="field"
                 >カテゴリ
@@ -210,6 +214,7 @@
                 />
               </label>
             </div>
+            <datalist id="alias-parents"></datalist>
             <datalist id="alias-categories"></datalist>
             <div class="btn-row">
               <button id="alias-save" class="btn btn-primary" type="submit">

@@ -53,8 +53,19 @@ function servingsOf(recipe) {
   return n > 0 ? n : DEFAULT_SERVINGS;
 }
 
-// 表記ゆれのカテゴリ候補（自由入力もできる。空なら未分類）
-const ALIAS_CATEGORIES = ["肉", "野菜", "魚介", "調味料", "乳製品", "主食", "その他"];
+// 表記ゆれのカテゴリ候補（自由入力もできる。空なら未分類）。
+// 表示順もこの並びで固定する（ユーザーが作ったカテゴリは「その他」の前、
+// 「未分類」は最後）。
+const ALIAS_CATEGORIES = [
+  "肉",
+  "魚介",
+  "野菜",
+  "きのこ",
+  "乳製品・卵",
+  "主食",
+  "調味料",
+  "その他",
+];
 
 /* ---------- 表記ゆれの正規化 ---------- */
 const SMALL_KANA = {
@@ -86,6 +97,42 @@ function normalizeName(value) {
   return s;
 }
 
+// カテゴリ未設定の既存項目（旧固定辞書のコピー等）に自動で付けるカテゴリ。
+// これは表記ゆれの辞書ではなくカテゴリ分けだけの対応表で、
+// ユーザーがカテゴリを編集したらその値が優先される
+// （未分類に戻したい場合はカテゴリ欄に「未分類」と入力する）。
+const ALIAS_AUTO_CATEGORY_GROUPS = {
+  肉: ["鶏もも肉", "鶏むね肉", "豚バラ肉", "ひき肉", "牛肉", "豚肉", "鶏肉"],
+  魚介: ["えび", "いか", "鮭", "さば", "魚"],
+  野菜: [
+    "ねぎ", "長ねぎ", "玉ねぎ", "にんじん", "じゃがいも", "さつまいも",
+    "にんにく", "しょうが", "きゅうり", "なす", "ピーマン", "トマト",
+    "キャベツ", "レタス", "ほうれん草", "もやし", "ブロッコリー", "アボカド",
+  ],
+  きのこ: ["きのこ", "しめじ", "えのき", "しいたけ", "まいたけ", "エリンギ"],
+  "乳製品・卵": ["たまご", "牛乳", "バター", "チーズ", "ヨーグルト", "生クリーム"],
+  主食: ["お米", "小麦粉", "パスタ", "うどん", "そば", "パン", "麺"],
+  調味料: [
+    "しょうゆ", "みりん", "砂糖", "塩", "味噌", "だし", "ごま油", "サラダ油",
+    "片栗粉", "こしょう", "胡椒", "酒", "酢", "ケチャップ", "マヨネーズ",
+  ],
+  その他: ["豆腐", "カレールー", "レモン"],
+};
+const ALIAS_AUTO_CATEGORY = new Map();
+Object.entries(ALIAS_AUTO_CATEGORY_GROUPS).forEach(([category, names]) => {
+  names.forEach((name) => ALIAS_AUTO_CATEGORY.set(normalizeName(name), category));
+});
+// 旧カテゴリ名を今の名前にそろえる
+const ALIAS_CATEGORY_RENAMES = { 乳製品: "乳製品・卵", 卵: "乳製品・卵" };
+function autoAliasCategory(row) {
+  const names = [row && row.canonical, ...((row && row.aliases) || [])];
+  for (const name of names) {
+    const category = ALIAS_AUTO_CATEGORY.get(normalizeName(name || ""));
+    if (category) return category;
+  }
+  return "";
+}
+
 // 別名の1行をそろえる。aliases は配列でもカンマ区切り文字列でも受ける。
 // canonical = 代表表記、aliases = 同列の別名、parent = 親項目の代表表記、
 // category = カテゴリ（自由入力。空なら未分類）。
@@ -104,11 +151,16 @@ function normalizeAliasRow(row) {
     seen.add(alias);
     aliases.push(alias);
   });
+  const rawCategory = String((row && row.category) || "").trim();
+  const category =
+    ALIAS_CATEGORY_RENAMES[rawCategory] ||
+    rawCategory ||
+    autoAliasCategory({ canonical, aliases });
   return {
     canonical,
     aliases,
     parent: String((row && row.parent) || "").trim(),
-    category: String((row && row.category) || "").trim(),
+    category,
   };
 }
 function aliasRowNames(row) {
@@ -333,20 +385,30 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
     if (duplicated) return { error: `「${name}」は登録済みです` };
   }
   let parentCanonical = "";
+  let missingParent = "";
   if (parentName) {
-    const parentRow = effective.find(
-      (row) => normalizeName(row.canonical) === parentKey,
-    );
-    if (!parentRow) return { error: "親が見つかりません" };
-    if (parentKey === canonicalKey)
+    if (cleanNames.some((n) => normalizeName(n) === parentKey))
       return { error: "自分自身は親にできません" };
-    const descendants = aliasDescendantKeys(
-      effective,
-      editingCanonical || canonical,
+    // 親は代表表記でも別名でも指定できる
+    const parentRow = effective.find((row) =>
+      aliasRowNames(row).some((n) => normalizeName(n) === parentKey),
     );
-    if (descendants.has(parentKey))
-      return { error: "子項目は親にできません" };
-    parentCanonical = parentRow.canonical;
+    if (!parentRow) {
+      // 未登録の親は、保存時に確認して新規作成する
+      missingParent = parentName;
+      parentCanonical = parentName;
+    } else {
+      const parentRowKey = normalizeName(parentRow.canonical);
+      if (parentRowKey === canonicalKey || parentRowKey === editingKey)
+        return { error: "自分自身は親にできません" };
+      const descendants = aliasDescendantKeys(
+        effective,
+        editingCanonical || canonical,
+      );
+      if (descendants.has(parentRowKey))
+        return { error: "子項目は親にできません" };
+      parentCanonical = parentRow.canonical;
+    }
   }
   return {
     row: {
@@ -355,6 +417,7 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
       parent: parentCanonical,
       category: categoryName,
     },
+    missingParent,
   };
 }
 function mealOrder(meal) {
@@ -1202,9 +1265,20 @@ function prunePantryFolderPrompt() {
   );
   return setPantryFolderPromptItems(items);
 }
-function isPantryIngredient(name, pantryItems) {
+// 材料に一致した常備材料の表示名一覧（例: 材料「パスタ」に対して
+// 常備「パスタ（1.6mm）」が一致すれば ["パスタ（1.6mm）"]）
+function matchedPantryNames(name, pantryItems) {
   const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
-  return items.some((item) => namesMatch(pantryMatchName(item), name));
+  const names = [];
+  items.forEach((item) => {
+    if (!namesMatch(pantryMatchName(item), name)) return;
+    const displayName = pantryItemName(item);
+    if (displayName && !names.includes(displayName)) names.push(displayName);
+  });
+  return names;
+}
+function isPantryIngredient(name, pantryItems) {
+  return matchedPantryNames(name, pantryItems).length > 0;
 }
 // 材料（メイン）が常備材料＋サブ材料の代替で全部揃うか（＋αは含めない）
 function isArumonoOk(recipe, pantryItems) {
@@ -1382,12 +1456,18 @@ function renderFilterTags() {
 }
 
 /* ---------- 詳細 ---------- */
-// 常備材料に一致する材料には「常備」バッジを付ける
-// （照合名・括弧書き除去・別名解決は isPantryIngredient 側で判定）
-function pantryBadgeHtml(name) {
-  return isPantryIngredient(name)
-    ? `<span class="pantry-badge">常備</span>`
-    : "";
+// 常備材料に一致する材料には「常備※」ボタンを付け、押すと
+// 実際に一致した常備材料の名前（例: 常備：パスタ（1.6mm））を展開表示する
+let pantryBadgeCounter = 0;
+function pantryMatchHtml(name) {
+  const matched = matchedPantryNames(name);
+  if (!matched.length) return { badge: "", panel: "" };
+  pantryBadgeCounter += 1;
+  const panelId = `pantry-match-${pantryBadgeCounter}`;
+  return {
+    badge: `<button class="pantry-badge" type="button" data-pantry-toggle="${panelId}" aria-expanded="false" aria-controls="${panelId}" aria-label="一致した常備材料を表示">常備※</button>`,
+    panel: `<div class="pantry-match-panel" id="${panelId}" hidden>常備：${matched.map((n) => esc(n)).join("、")}</div>`,
+  };
 }
 function ingredientSection(title, items, mainById) {
   if (!items.length) return "";
@@ -1397,13 +1477,14 @@ function ingredientSection(title, items, mainById) {
         i.kind === "sub" && mainById[i.subForId]
           ? `<span class="muted">（${esc(mainById[i.subForId].name)}の代替）</span>`
           : "";
-      return `<li><span>${esc(i.name)}${pantryBadgeHtml(i.name)}${subFor}</span><span class="amount">${esc(i.amount || "")}</span></li>`;
+      const pantry = pantryMatchHtml(i.name);
+      return `<li class="ingredient-item"><div class="ingredient-line"><span>${esc(i.name)}${pantry.badge}${subFor}</span><span class="amount">${esc(i.amount || "")}</span></div>${pantry.panel}</li>`;
     })
     .join("");
   return `<h3>${title}</h3><ul class="ingredient-list">${lis}</ul>`;
 }
 // 材料セクション。代替（サブ材料）があるメイン材料には「代替可」ボタンを付け、
-// 押すと材料行の下に代替候補（名前＋分量、常備バッジ付き）が展開表示される。
+// 押すと材料行の下に代替候補（名前＋分量、常備※付き）が展開表示される。
 // 代替先が紐付いていないサブ材料は、消えないようセクション末尾に残す。
 function mainIngredientSection(title, mains, subs, mainById) {
   const subsByMainId = {};
@@ -1423,42 +1504,49 @@ function mainIngredientSection(title, mains, subs, mainById) {
       const toggle = alternatives.length
         ? `<button class="sub-toggle" type="button" data-sub-toggle="${panelId}" aria-expanded="false" aria-controls="${panelId}">代替可<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>`
         : "";
+      const altPantryPanels = [];
       const panel = alternatives.length
         ? `<div class="sub-alternatives" id="${panelId}" hidden><span class="muted">代替：</span>${alternatives
-            .map(
-              (s) =>
-                `<span class="sub-alt-item">${esc(s.name)}${pantryBadgeHtml(s.name)}${s.amount ? ` ${esc(s.amount)}` : ""}</span>`,
-            )
-            .join('<span class="sub-alt-sep"> / </span>')}</div>`
+            .map((s) => {
+              const pantry = pantryMatchHtml(s.name);
+              if (pantry.panel) altPantryPanels.push(pantry.panel);
+              return `<span class="sub-alt-item">${esc(s.name)}${pantry.badge}${s.amount ? ` ${esc(s.amount)}` : ""}</span>`;
+            })
+            .join('<span class="sub-alt-sep"> / </span>')}${altPantryPanels.join("")}</div>`
         : "";
-      return `<li class="ingredient-item"><div class="ingredient-line"><span>${esc(i.name)}${pantryBadgeHtml(i.name)}${toggle}</span><span class="amount">${esc(i.amount || "")}</span></div>${panel}</li>`;
+      const pantry = pantryMatchHtml(i.name);
+      return `<li class="ingredient-item"><div class="ingredient-line"><span>${esc(i.name)}${pantry.badge}${toggle}</span><span class="amount">${esc(i.amount || "")}</span></div>${pantry.panel}${panel}</li>`;
     })
     .join("");
   const orphanHtml = orphanSubs.length
     ? `<p class="sub-orphan-title">サブ材料</p><ul class="ingredient-list">${orphanSubs
-        .map(
-          (s) =>
-            `<li><span>${esc(s.name)}${pantryBadgeHtml(s.name)}</span><span class="amount">${esc(s.amount || "")}</span></li>`,
-        )
+        .map((s) => {
+          const pantry = pantryMatchHtml(s.name);
+          return `<li class="ingredient-item"><div class="ingredient-line"><span>${esc(s.name)}${pantry.badge}</span><span class="amount">${esc(s.amount || "")}</span></div>${pantry.panel}</li>`;
+        })
         .join("")}</ul>`
     : "";
   return `<h3>${title}</h3><ul class="ingredient-list">${lis}</ul>${orphanHtml}`;
 }
-function setSubPanelOpen(button, open) {
-  const panel = document.getElementById(button.dataset.subToggle);
+function setExpandPanelOpen(button, open) {
+  const panel = document.getElementById(
+    button.dataset.subToggle || button.dataset.pantryToggle,
+  );
   if (!panel) return;
   panel.hidden = !open;
   button.setAttribute("aria-expanded", String(open));
 }
 function bindSubToggles(root) {
-  root.querySelectorAll("[data-sub-toggle]").forEach((button) => {
-    button.addEventListener("click", () => {
-      setSubPanelOpen(
-        button,
-        button.getAttribute("aria-expanded") !== "true",
-      );
+  root
+    .querySelectorAll("[data-sub-toggle], [data-pantry-toggle]")
+    .forEach((button) => {
+      button.addEventListener("click", () => {
+        setExpandPanelOpen(
+          button,
+          button.getAttribute("aria-expanded") !== "true",
+        );
+      });
     });
-  });
 }
 
 function openDetail(id) {
@@ -3120,7 +3208,7 @@ function aliasEffectiveCategory(row, rows) {
   const seen = new Set();
   while (current && !seen.has(normalizeName(current.canonical))) {
     seen.add(normalizeName(current.canonical));
-    const category = String(current.category || "").trim();
+    const category = normalizeAliasRow(current).category;
     if (category) return category;
     current = byCanonical.get(normalizeName(current.parent || ""));
   }
@@ -3128,9 +3216,11 @@ function aliasEffectiveCategory(row, rows) {
 }
 function aliasCategoryOrder(categories) {
   const rank = (name) => {
+    if (name === "未分類") return 999;
+    if (name === "その他") return 900;
     const idx = ALIAS_CATEGORIES.indexOf(name);
-    if (idx >= 0) return idx;
-    return name === "未分類" ? 999 : 100;
+    // 定番カテゴリは固定順、ユーザーが作ったカテゴリは「その他」の前
+    return idx >= 0 ? idx : 100;
   };
   return [...categories].sort(
     (a, b) => rank(a) - rank(b) || a.localeCompare(b, "ja"),
@@ -3171,36 +3261,31 @@ function aliasTreeEntries(rows) {
   return entries;
 }
 function renderAliasParentOptions() {
-  const select = $("alias-parent");
-  if (!select) return;
-  const previous = select.value;
+  const list = $("alias-parents");
+  if (!list) return;
   const editing = state.aliasEditingCanonical;
   const excluded = editing
     ? aliasDescendantKeys(state.data.aliases, editing)
     : new Set();
   if (editing) excluded.add(normalizeName(editing));
-  const options = aliasTreeEntries(state.data.aliases || [])
+  list.innerHTML = aliasTreeEntries(state.data.aliases || [])
     .filter(({ row }) => !excluded.has(normalizeName(row.canonical)))
-    .map(
-      ({ row, depth }) =>
-        `<option value="${esc(row.canonical)}">${esc("　".repeat(depth) + row.canonical)}</option>`,
-    )
+    .map(({ row }) => `<option value="${esc(row.canonical)}"></option>`)
     .join("");
-  select.innerHTML = `<option value="">なし</option>${options}`;
-  if ([...select.options].some((o) => o.value === previous))
-    select.value = previous;
 }
 function renderAliases() {
   const box = typeof document !== "undefined" ? $("alias-list") : null;
   if (!box) return;
   const rows = state.data.aliases || [];
   // カテゴリ候補（定番＋登録済みカテゴリ）
-  const categoryOptions = [
+  const categoryOptions = aliasCategoryOrder([
     ...new Set([
       ...ALIAS_CATEGORIES,
-      ...rows.map((row) => String(row.category || "").trim()).filter(Boolean),
+      ...rows
+        .map((row) => normalizeAliasRow(row).category)
+        .filter((c) => c && c !== "未分類"),
     ]),
-  ];
+  ]);
   $("alias-categories").innerHTML = categoryOptions
     .map((c) => `<option value="${esc(c)}"></option>`)
     .join("");
@@ -3321,6 +3406,15 @@ async function submitAliasForm(e) {
     $("alias-msg").textContent = result.error;
     return;
   }
+  if (
+    result.missingParent &&
+    !confirm(
+      `親「${result.missingParent}」は未登録です。親項目として新規作成しますか？`,
+    )
+  ) {
+    $("alias-msg").textContent = "親が未登録のため保存しませんでした。";
+    return;
+  }
   // カテゴリ未入力で親があれば、親のカテゴリを引き継ぐ
   if (!result.row.category && result.row.parent) {
     const parentRow = (state.data.aliases || []).find(
@@ -3333,8 +3427,22 @@ async function submitAliasForm(e) {
       );
     if (result.row.category === "未分類") result.row.category = "";
   }
+  // 未登録の親を新規作成する場合も、カテゴリを引き継げるようにする
+  if (!result.row.category && result.missingParent)
+    result.row.category = autoAliasCategory({
+      canonical: result.missingParent,
+      aliases: [],
+    });
   const editing = state.aliasEditingCanonical;
   let rows = (state.aliasRows || []).map((row) => ({ ...row }));
+  if (result.missingParent) {
+    rows.push({
+      canonical: result.missingParent,
+      aliases: [],
+      parent: "",
+      category: result.row.category || "",
+    });
+  }
   if (editing) {
     rows = rows.map((row) => {
       if (normalizeName(row.canonical) === normalizeName(editing))
@@ -3808,6 +3916,9 @@ if (typeof module !== "undefined" && module.exports) {
     pantryMatchName,
     isSamePantryItem,
     isPantryIngredient,
+    matchedPantryNames,
+    autoAliasCategory,
+    aliasCategoryOrder,
     isPantryLow,
     pantryKey,
     pantryPromptItems,
