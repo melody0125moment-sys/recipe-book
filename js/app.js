@@ -474,7 +474,7 @@ const state = {
   pantryFolderPrompt: null,
   pantryLowPending: new Set(), // 処理中の常備材料（名前＋照合名のキー）
   filterTags: new Set(),
-  calCursor: null, // Date（表示中の月）
+  calCursor: null, // Date（カレンダーの基準日。月表示ではその月、週表示ではその週）
   selectedDate: "",
   detailRecipeId: "",
   shoppingRecipeId: "",
@@ -1283,8 +1283,8 @@ function openDetail(id) {
   const historyHtml = history.length
     ? history
         .map(
-          (p) => `<div class="day-entry">
-        <span class="grow">${formatDateJa(p.date)}${p.meal ? `・${esc(p.meal)}` : ""}・${p.status === "cooked" ? "作った" : "作る予定"}</span>
+          (p) => `<div class="day-entry history-entry">
+        <span class="grow">${formatDateJa(p.date)}・${p.status === "cooked" ? "作った" : "作る予定"}</span>
         <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
         <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
         ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
@@ -1890,17 +1890,70 @@ function renderPantryResults() {
 }
 
 /* ---------- カレンダー ---------- */
+// スマホ幅では月表示が小さすぎるため週表示にする
+const CAL_WEEK_QUERY = "(max-width: 640px)";
+function isWeekCalendar() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(CAL_WEEK_QUERY).matches
+  );
+}
+// その日を含む週の日曜日
+function weekStartOf(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() - d.getDay());
+  return d;
+}
+function addDays(date, days) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() + days);
+  return d;
+}
+function weekTitle(start) {
+  const end = addDays(start, 6);
+  const y = start.getFullYear();
+  const m = start.getMonth() + 1;
+  const d = start.getDate();
+  if (end.getFullYear() !== y)
+    return `${y}年${m}月${d}日〜${end.getFullYear()}年${end.getMonth() + 1}月${end.getDate()}日`;
+  if (end.getMonth() + 1 !== m)
+    return `${y}年${m}月${d}日〜${end.getMonth() + 1}月${end.getDate()}日`;
+  return `${y}年${m}月${d}日〜${end.getDate()}日`;
+}
+// 前へ／次へ。週表示では1週間、月表示では1か月動かす
+function moveCalendar(step) {
+  if (!state.calCursor) state.calCursor = new Date();
+  if (isWeekCalendar()) {
+    state.calCursor = addDays(weekStartOf(state.calCursor), step * 7);
+  } else {
+    state.calCursor = new Date(
+      state.calCursor.getFullYear(),
+      state.calCursor.getMonth() + step,
+      1,
+    );
+  }
+  renderCalendar();
+}
 function renderCalendar() {
   if (!state.calCursor) {
-    const now = new Date();
-    state.calCursor = new Date(now.getFullYear(), now.getMonth(), 1);
+    state.calCursor = new Date();
   }
+  const week = isWeekCalendar();
   const year = state.calCursor.getFullYear();
   const month = state.calCursor.getMonth();
-  $("cal-title").textContent = `${year}年${month + 1}月`;
 
   const first = new Date(year, month, 1);
-  const start = new Date(year, month, 1 - first.getDay());
+  const start = week
+    ? weekStartOf(state.calCursor)
+    : new Date(year, month, 1 - first.getDay());
+  const dayCount = week ? 7 : 42;
+  $("cal-title").textContent = week
+    ? weekTitle(start)
+    : `${year}年${month + 1}月`;
+  $("cal-prev").innerHTML = `<i class="fa-solid fa-chevron-left" aria-hidden="true"></i>${week ? "前週" : "前月"}`;
+  $("cal-next").innerHTML = `${week ? "翌週" : "翌月"}<i class="fa-solid fa-chevron-right" aria-hidden="true"></i>`;
+
   const plansByDate = {};
   state.data.plans.forEach((p) => {
     (plansByDate[p.date] = plansByDate[p.date] || []).push(p);
@@ -1909,7 +1962,7 @@ function renderCalendar() {
   let html = ["日", "月", "火", "水", "木", "金", "土"]
     .map((d) => `<div class="cal-dow">${d}</div>`)
     .join("");
-  for (let i = 0; i < 42; i += 1) {
+  for (let i = 0; i < dayCount; i += 1) {
     const d = new Date(
       start.getFullYear(),
       start.getMonth(),
@@ -1924,14 +1977,16 @@ function renderCalendar() {
       })
       .join("");
     const classes = ["cal-cell"];
-    if (d.getMonth() !== month) classes.push("other-month");
+    if (!week && d.getMonth() !== month) classes.push("other-month");
     if (dateStr === todayStr()) classes.push("today");
     if (dateStr === state.selectedDate) classes.push("selected");
     html += `<button type="button" class="${classes.join(" ")}" data-cal-date="${dateStr}">
       <span class="cal-day-num">${d.getDate()}</span>${entries}
     </button>`;
   }
-  $("calendar-grid").innerHTML = html;
+  const grid = $("calendar-grid");
+  grid.classList.toggle("is-week", week);
+  grid.innerHTML = html;
   document.querySelectorAll("[data-cal-date]").forEach((el) => {
     el.addEventListener("click", () => {
       state.selectedDate = el.dataset.calDate;
@@ -2796,22 +2851,17 @@ function init() {
     }),
   );
 
-  $("cal-prev").addEventListener("click", () => {
-    state.calCursor = new Date(
-      state.calCursor.getFullYear(),
-      state.calCursor.getMonth() - 1,
-      1,
-    );
-    renderCalendar();
-  });
-  $("cal-next").addEventListener("click", () => {
-    state.calCursor = new Date(
-      state.calCursor.getFullYear(),
-      state.calCursor.getMonth() + 1,
-      1,
-    );
-    renderCalendar();
-  });
+  $("cal-prev").addEventListener("click", () => moveCalendar(-1));
+  $("cal-next").addEventListener("click", () => moveCalendar(1));
+  // 画面幅が変わって月表示⇔週表示の境目を越えたら描き直す
+  if (typeof window.matchMedia === "function") {
+    const calQuery = window.matchMedia(CAL_WEEK_QUERY);
+    const onCalWidthChange = () => renderCalendar();
+    if (typeof calQuery.addEventListener === "function")
+      calQuery.addEventListener("change", onCalWidthChange);
+    else if (typeof calQuery.addListener === "function")
+      calQuery.addListener(onCalWidthChange);
+  }
   $("day-add-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!state.selectedDate || !$("day-recipe").value) return;
@@ -3083,6 +3133,9 @@ if (typeof module !== "undefined" && module.exports) {
     checkProdMock,
     isPrivateIpHost,
     isTestFolderName,
+    weekStartOf,
+    addDays,
+    weekTitle,
     applyRecipeLocal,
     applyDeleteRecipeLocal,
     applyPlanLocal,
