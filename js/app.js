@@ -53,9 +53,9 @@ function servingsOf(recipe) {
   return n > 0 ? n : DEFAULT_SERVINGS;
 }
 
-// 表記ゆれのカテゴリ候補（自由入力もできる。空なら未分類）。
-// 表示順もこの並びで固定する（ユーザーが作ったカテゴリは「その他」の前、
-// 「未分類」は最後）。
+// 表記ゆれのカテゴリ選択肢（空なら未分類）。
+// 表示順もこの並びで固定する（既存データにある定番以外のカテゴリは
+// 「その他」の前、「未分類」は最後）。
 const ALIAS_CATEGORIES = [
   "肉",
   "魚介",
@@ -100,7 +100,7 @@ function normalizeName(value) {
 // カテゴリ未設定の既存項目（旧固定辞書のコピー等）に自動で付けるカテゴリ。
 // これは表記ゆれの辞書ではなくカテゴリ分けだけの対応表で、
 // ユーザーがカテゴリを編集したらその値が優先される
-// （未分類に戻したい場合はカテゴリ欄に「未分類」と入力する）。
+// （未分類に戻したい場合はカテゴリ欄で「未分類」を選ぶ）。
 const ALIAS_AUTO_CATEGORY_GROUPS = {
   肉: ["鶏もも肉", "鶏むね肉", "豚バラ肉", "ひき肉", "牛肉", "豚肉", "鶏肉"],
   魚介: ["えび", "いか", "鮭", "さば", "魚"],
@@ -135,7 +135,7 @@ function autoAliasCategory(row) {
 
 // 別名の1行をそろえる。aliases は配列でもカンマ区切り文字列でも受ける。
 // canonical = 代表表記、aliases = 同列の別名、parent = 親項目の代表表記、
-// category = カテゴリ（自由入力。空なら未分類）。
+// category = カテゴリ（プルダウン選択。空なら未分類）。
 function normalizeAliasRow(row) {
   const canonical = String((row && row.canonical) || "").trim();
   const rawAliases = Array.isArray(row && row.aliases)
@@ -743,7 +743,7 @@ const state = {
   aliasRows: [],
   aliasEditingCanonical: "", // 表記ゆれタブで編集中の項目（代表表記）
   aliasFormNames: [], // 表記ゆれフォームでチップ表示中の名前（先頭が代表表記）
-  aliasOpenCategories: null, // 開いているカテゴリ（null = 初回は全部開く）
+  aliasOpenCategories: new Set(), // 開いているカテゴリ（初期は全部閉じ）
   aliasParentSuggestions: [], // 親入力で表示中の候補
   aliasParentActiveIndex: -1, // 親候補でキーボード選択中の位置
   folderOptions: [],
@@ -2966,6 +2966,12 @@ function switchView(view) {
   ["list", "calendar", "pantry", "aliases", "settings"].forEach((v) => {
     $("view-" + v).hidden = v !== view;
   });
+  if (view === "aliases") {
+    // 表記ゆれタブを開くたび、カテゴリは全部閉じた状態から始める
+    // （検索中は renderAliases 側で該当カテゴリが開く）。
+    state.aliasOpenCategories = new Set();
+    renderAliases();
+  }
   updateBackToTopVisibility();
 }
 function renderAll() {
@@ -3396,13 +3402,19 @@ function aliasTreeEntries(rows) {
   return entries;
 }
 // 親入力の候補リスト。入力途中の文字列で既存項目を検索して表示する。
+let aliasParentCloseTimer = null;
 function closeAliasParentSuggestions() {
+  if (aliasParentCloseTimer) {
+    clearTimeout(aliasParentCloseTimer);
+    aliasParentCloseTimer = null;
+  }
   state.aliasParentSuggestions = [];
   state.aliasParentActiveIndex = -1;
   const input = typeof document !== "undefined" ? $("alias-parent") : null;
   const box =
     typeof document !== "undefined" ? $("alias-parent-suggestions") : null;
   if (box) {
+    box.classList.remove("is-closing");
     box.hidden = true;
     box.innerHTML = "";
   }
@@ -3432,19 +3444,43 @@ function setAliasParentActiveIndex(index) {
     );
   else input.removeAttribute("aria-activedescendant");
 }
-function selectAliasParentSuggestion(index) {
+function selectAliasParentSuggestion(index, deferClose = false) {
   const candidate = (state.aliasParentSuggestions || [])[index];
   const input = $("alias-parent");
   if (!candidate || !input) return;
   input.value = candidate.canonical;
-  closeAliasParentSuggestions();
+  if (!deferClose) {
+    closeAliasParentSuggestions();
+    input.focus();
+    return;
+  }
+  // タップ／クリックで選んだ場合は、候補リストをすぐ消さない。
+  // pointerdown の時点で消すと、後続の click が候補の下にある
+  // キャンセルボタン等へ抜けて押されてしまう（特にスマホ）。
+  // 見た目だけ消して透明な候補リストを少しの間残し、click を
+  // 候補側で受け止めてから閉じる。
+  const box = $("alias-parent-suggestions");
+  state.aliasParentActiveIndex = -1;
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
+  if (box) box.classList.add("is-closing");
+  if (aliasParentCloseTimer) clearTimeout(aliasParentCloseTimer);
+  aliasParentCloseTimer = setTimeout(closeAliasParentSuggestions, 400);
   input.focus();
 }
-function renderAliasParentSuggestions() {
+function renderAliasParentSuggestions(force = false) {
   const input = typeof document !== "undefined" ? $("alias-parent") : null;
   const box =
     typeof document !== "undefined" ? $("alias-parent-suggestions") : null;
   if (!input || !box) return;
+  // 候補を選んだ直後の「閉じ待ち」の間は、フォーカス等の再描画で
+  // 候補を再表示しない（入力し直したときだけ force で開き直す）
+  if (aliasParentCloseTimer && !force) return;
+  if (aliasParentCloseTimer) {
+    clearTimeout(aliasParentCloseTimer);
+    aliasParentCloseTimer = null;
+  }
+  box.classList.remove("is-closing");
   const candidates = aliasParentCandidates(
     input.value,
     state.data.aliases,
@@ -3491,10 +3527,21 @@ function renderAliasParentSuggestions() {
   else input.removeAttribute("aria-activedescendant");
   box.querySelectorAll("[data-alias-parent-option]").forEach((el) => {
     const idx = Number(el.dataset.aliasParentOption);
-    // blurより先に拾い、入力欄へフォーカスを残したまま選ぶ
+    // blurより先に拾い、入力欄へフォーカスを残したまま選ぶ。
+    // 候補リストの消去は少し遅らせ（selectAliasParentSuggestion 参照）、
+    // pointerup / click は候補側で止めて下のボタンへ抜けさせない。
     el.addEventListener("pointerdown", (e) => {
       e.preventDefault();
-      selectAliasParentSuggestion(idx);
+      e.stopPropagation();
+      selectAliasParentSuggestion(idx, true);
+    });
+    el.addEventListener("pointerup", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
     });
     el.addEventListener("mouseenter", () => setAliasParentActiveIndex(idx));
   });
@@ -3502,23 +3549,34 @@ function renderAliasParentSuggestions() {
 function bindAliasParentInput() {
   const input = $("alias-parent");
   if (!input) return;
-  input.addEventListener("focus", renderAliasParentSuggestions);
-  input.addEventListener("click", renderAliasParentSuggestions);
+  const box = $("alias-parent-suggestions");
+  if (box) {
+    // 候補リスト上の操作が下の要素へ抜けないようにする
+    ["pointerdown", "pointerup", "click"].forEach((type) =>
+      box.addEventListener(type, (e) => e.stopPropagation()),
+    );
+  }
+  input.addEventListener("focus", () => renderAliasParentSuggestions());
+  input.addEventListener("click", () => renderAliasParentSuggestions());
   input.addEventListener("input", () => {
     state.aliasParentActiveIndex = -1;
-    renderAliasParentSuggestions();
+    renderAliasParentSuggestions(true);
   });
   input.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     const box = $("alias-parent-suggestions");
-    const open = box && !box.hidden && state.aliasParentSuggestions.length;
+    const open =
+      box &&
+      !box.hidden &&
+      !box.classList.contains("is-closing") &&
+      state.aliasParentSuggestions.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (!open) renderAliasParentSuggestions();
+      if (!open) renderAliasParentSuggestions(true);
       setAliasParentActiveIndex(state.aliasParentActiveIndex + 1);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (!open) renderAliasParentSuggestions();
+      if (!open) renderAliasParentSuggestions(true);
       setAliasParentActiveIndex(
         state.aliasParentActiveIndex < 0
           ? state.aliasParentSuggestions.length - 1
@@ -3543,18 +3601,29 @@ function renderAliases() {
   const box = typeof document !== "undefined" ? $("alias-list") : null;
   if (!box) return;
   const rows = state.data.aliases || [];
-  // カテゴリ候補（定番＋登録済みカテゴリ）
-  const categoryOptions = aliasCategoryOrder([
-    ...new Set([
-      ...ALIAS_CATEGORIES,
-      ...rows
-        .map((row) => normalizeAliasRow(row).category)
-        .filter((c) => c && c !== "未分類"),
-    ]),
-  ]);
-  $("alias-categories").innerHTML = categoryOptions
-    .map((c) => `<option value="${esc(c)}"></option>`)
-    .join("");
+  // カテゴリのプルダウン（定番＋既存データにある定番以外のカテゴリ）。
+  // 「未分類」は値が空で、親があれば親のカテゴリを引き継ぐ。
+  const categorySelect = $("alias-category");
+  if (categorySelect) {
+    const currentCategory = categorySelect.value;
+    const categoryOptions = aliasCategoryOrder([
+      ...new Set([
+        ...ALIAS_CATEGORIES,
+        ...rows
+          .map((row) => normalizeAliasRow(row).category)
+          .filter((c) => c && c !== "未分類"),
+        ...(currentCategory ? [currentCategory] : []),
+        "未分類",
+      ]),
+    ]);
+    categorySelect.innerHTML = categoryOptions
+      .map(
+        (c) =>
+          `<option value="${c === "未分類" ? "" : esc(c)}">${esc(c)}</option>`,
+      )
+      .join("");
+    categorySelect.value = currentCategory;
+  }
   if (document.activeElement === $("alias-parent"))
     renderAliasParentSuggestions();
 
@@ -3595,8 +3664,7 @@ function renderAliases() {
     groups.get(category).push(row);
   });
   const categories = aliasCategoryOrder([...groups.keys()]);
-  if (state.aliasOpenCategories === null)
-    state.aliasOpenCategories = new Set(categories);
+  if (!state.aliasOpenCategories) state.aliasOpenCategories = new Set();
   box.innerHTML = categories
     .map((category) => {
       const groupRows = groups.get(category);
@@ -3689,7 +3757,9 @@ function startEditAlias(canonical) {
   state.aliasFormNames = aliasRowNames(row);
   renderAliasNameChips();
   $("alias-name-input").value = "";
-  $("alias-category").value = row.category || "";
+  // カテゴリはプルダウン。「未分類」は空の値で表す
+  $("alias-category").value =
+    row.category && row.category !== "未分類" ? row.category : "";
   $("alias-parent").value = row.parent || "";
   closeAliasParentSuggestions();
   $("alias-save").innerHTML =
