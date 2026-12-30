@@ -179,7 +179,7 @@ legend {
   border-bottom-color: var(--accent);
 }
 @media (max-width: 640px) {
-  /* スマホ幅では4タブすべてが収まるよう、均等幅で文字と余白を詰める */
+  /* スマホ幅では5タブすべてが収まるよう、均等幅でアイコンと文字を縦に並べる */
   .tabs {
     padding: 0 0.25rem;
     gap: 0;
@@ -188,14 +188,15 @@ legend {
   .tab {
     flex: 1 1 0;
     min-width: 0;
+    flex-direction: column;
     justify-content: center;
-    gap: 0.25rem;
-    padding: 0.55rem 0.1rem;
-    font-size: 0.85rem;
+    gap: 0.1rem;
+    padding: 0.4rem 0.1rem;
+    font-size: 0.78rem;
     letter-spacing: -0.02em;
   }
   .tab i {
-    font-size: 0.9em;
+    font-size: 1.05em;
   }
 }
 
@@ -492,8 +493,7 @@ legend {
   padding: 0.05rem 0.55rem;
 }
 
-/* 常備材料の追加は2段組み。1段目に材料名、2段目に照合名と追加ボタン。
-   材料名と照合名は同じ列に入れて、枠の横幅を揃える */
+/* 常備材料の追加は材料名と追加ボタンだけの1行 */
 .pantry-input-row {
   display: grid;
   grid-template-columns: minmax(0, 22rem) auto;
@@ -503,28 +503,13 @@ legend {
 .pantry-input-row input {
   min-width: 0;
 }
-#pantry-input {
-  grid-column: 1;
-  grid-row: 1;
-}
-#pantry-match-input {
-  grid-column: 1;
-  grid-row: 2;
-}
 .pantry-input-row .btn {
-  grid-column: 2;
-  grid-row: 2;
   padding: 0.5rem 0.8rem;
 }
 @media (max-width: 640px) {
   .pantry-input-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-}
-.pantry-match {
-  opacity: 0.65;
-  font-size: 0.85em;
-  margin-left: 0.35rem;
 }
 .pantry-result {
   background: var(--surface);
@@ -1075,18 +1060,31 @@ legend {
   white-space: nowrap;
   flex: none;
 }
-/* 詳細の材料リストで、常備材料に一致する材料に付く小さなバッジ */
+/* 詳細の材料リストで、常備材料に一致する材料に付く表示。
+   同じ項目で一致すれば「常備」バッジのみ、親子関係で一致すれば
+   「常備※」ボタンになり、押すと一致した常備材料の名前が展開表示される */
 .pantry-badge {
   display: inline-block;
   vertical-align: 0.12em;
   margin-left: 0.4rem;
+  font: inherit;
   font-size: 0.68rem;
   line-height: 1.5;
   background: #e2ecda;
   color: #3f5a33;
+  border: 1px solid #c4d6b8;
   border-radius: 999px;
   padding: 0.02rem 0.45rem;
   white-space: nowrap;
+  cursor: pointer;
+}
+.pantry-badge-static {
+  cursor: default;
+}
+.pantry-match-panel {
+  padding: 0.25rem 0 0.1rem 1rem;
+  font-size: 0.92em;
+  color: #3f5a33;
 }
 /* 代替（サブ材料）があるメイン材料の「代替可」ボタンと展開表示 */
 .ingredient-list li.ingredient-item {
@@ -1216,4 +1214,168 @@ pre.preview {
   max-width: 100%;
   padding: 0.3rem 0.5rem;
   font-size: 16px;
+}
+
+/* 表記ゆれ */
+.alias-name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+}
+.alias-name-chips:empty {
+  margin-top: 0;
+}
+.alias-name-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 999px;
+  padding: 0.22rem 0.4rem 0.22rem 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.alias-name-chip.is-canonical {
+  border-color: var(--accent);
+  background: #f6ecdd;
+  font-weight: 600;
+}
+.alias-chip-mark {
+  font-size: 0.68rem;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.alias-chip-remove {
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0.1rem 0.3rem;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+.alias-name-add-row {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+.alias-name-add-row input {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+.alias-name-add-row .btn {
+  flex: none;
+}
+.alias-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.alias-form-row .field {
+  min-width: 0;
+}
+.alias-parent-combo {
+  position: relative;
+}
+.alias-parent-suggestions {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  width: min(22rem, calc(100vw - 3rem));
+  min-width: 100%;
+  max-height: 16rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 0.6rem 1.4rem rgba(51, 48, 43, 0.16);
+}
+.alias-parent-suggestions[hidden] {
+  display: none;
+}
+.alias-parent-option {
+  display: block;
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0.55rem 0.7rem;
+  text-align: left;
+  font: inherit;
+}
+.alias-parent-option:first-child {
+  border-top: none;
+}
+.alias-parent-option:hover,
+.alias-parent-option.is-active {
+  background: #f6ecdd;
+}
+.alias-parent-option-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.alias-parent-option-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.alias-parent-option-category {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.alias-parent-option-meta {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+#alias-search {
+  margin-top: 0.4rem;
+}
+.alias-list {
+  margin-top: 0.8rem;
+}
+.alias-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.8rem;
+  margin-bottom: 0.6rem;
+  background: #fff;
+}
+.alias-group summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0.2rem 0;
+  touch-action: manipulation;
+}
+.alias-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border);
+}
+.alias-names {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.alias-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+.alias-delete-all-row {
+  justify-content: flex-end;
 }

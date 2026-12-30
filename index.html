@@ -44,6 +44,9 @@
         <button class="tab" data-view="pantry" type="button">
           <i class="fa-solid fa-jar" aria-hidden="true"></i>常備材料
         </button>
+        <button class="tab" data-view="aliases" type="button">
+          <i class="fa-solid fa-code-branch" aria-hidden="true"></i>表記ゆれ
+        </button>
         <button class="tab" data-view="settings" type="button">
           <i class="fa-solid fa-gear" aria-hidden="true"></i>設定
         </button>
@@ -106,15 +109,6 @@
               aria-label="常備材料の名前"
               autocomplete="off"
             />
-            <input
-              id="pantry-match-input"
-              type="text"
-              list="ingredient-names"
-              placeholder="照合名（自動）"
-              title="照合に使う名前（自動入力・編集可）"
-              aria-label="常備材料の照合名"
-              autocomplete="off"
-            />
             <button id="pantry-add" class="btn btn-primary" type="button">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
             </button>
@@ -171,6 +165,92 @@
         <div id="day-panel" class="card" hidden>
           <h3 id="day-title"></h3>
           <div id="day-entries"></div>
+        </div>
+      </section>
+
+      <!-- 表記ゆれ -->
+      <section id="view-aliases" class="view" hidden>
+        <div class="card">
+          <h2>表記ゆれ</h2>
+          <p class="muted">
+            同じ意味の名前をまとめます。親を設定すると、常備にある子の材料で、親の名前のレシピも揃っている扱いになります。
+          </p>
+          <form id="alias-form" class="alias-form">
+            <div class="field">
+              <span class="field-label">名前（最初の名前が代表）</span>
+              <div id="alias-name-chips" class="alias-name-chips"></div>
+              <div class="alias-name-add-row">
+                <input
+                  id="alias-name-input"
+                  type="text"
+                  placeholder="名前を入力"
+                  autocomplete="off"
+                  aria-label="名前を追加"
+                />
+                <button id="alias-name-add" class="btn" type="button">
+                  <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
+                </button>
+              </div>
+            </div>
+            <div class="alias-form-row">
+              <div class="field">
+                <label for="alias-parent">親</label>
+                <div class="alias-parent-combo">
+                  <input
+                    id="alias-parent"
+                    type="text"
+                    placeholder="なし"
+                    autocomplete="off"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="alias-parent-suggestions"
+                  />
+                  <div
+                    id="alias-parent-suggestions"
+                    class="alias-parent-suggestions"
+                    role="listbox"
+                    aria-label="親の候補"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+              <label class="field"
+                >カテゴリ
+                <input
+                  id="alias-category"
+                  type="text"
+                  list="alias-categories"
+                  placeholder="未分類"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+            <datalist id="alias-categories"></datalist>
+            <div class="btn-row">
+              <button id="alias-save" class="btn btn-primary" type="submit">
+                <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
+              </button>
+              <button id="alias-cancel" class="btn" type="button" hidden>
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
+              </button>
+            </div>
+            <p id="alias-msg" class="muted"></p>
+          </form>
+          <input
+            id="alias-search"
+            type="search"
+            placeholder="検索"
+            autocomplete="off"
+            aria-label="表記ゆれを検索"
+          />
+          <div id="alias-list" class="alias-list"></div>
+          <div class="btn-row alias-delete-all-row">
+            <button id="alias-delete-all" class="btn btn-danger" type="button">
+              <i class="fa-solid fa-trash-can" aria-hidden="true"></i
+              >すべて削除
+            </button>
+          </div>
         </div>
       </section>
 
