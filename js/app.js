@@ -216,7 +216,7 @@ function sortPlans(plans, dateDescending) {
 }
 function mealOptionsHtml(selected) {
   return (
-    `<option value=""${!selected ? " selected" : ""}>時間帯：未設定</option>` +
+    `<option value=""${!selected ? " selected" : ""}>未設定</option>` +
     MEALS.map(
       (m) =>
         `<option value="${esc(m)}"${m === selected ? " selected" : ""}>${esc(m)}</option>`,
@@ -540,7 +540,7 @@ function envLabel(env) {
   return env === "prod" ? "本番" : "開発";
 }
 function envMismatchMessage() {
-  return `警告：${envLabel(state.env)}用の画面ですが、接続先は${envLabel(state.gasEnv)}用のGASです。設定画面でURLを確認してください。取り違え防止のため、保存と送信は止めています。`;
+  return `警告：接続先は${envLabel(state.gasEnv)}用GASです。URLを確認してください。保存・送信は停止中。`;
 }
 // 本番環境なのにGAS URL未設定でモック（サンプル）表示になっているか。
 // 開発環境のモックは通常の確認用なので警告しない。
@@ -550,7 +550,7 @@ function checkProdMock(env, isMock, gasUrl) {
   return env === "prod" && !!isMock && !String(gasUrl || "").trim();
 }
 function prodMockMessage() {
-  return "本番用の画面ですが、GASのURLが未設定のためサンプルデータを表示しています。設定画面で本番用GASのURLを入力してください。";
+  return "本番用GAS URLが未設定です（サンプル表示中）。設定で入力してください。";
 }
 // 環境が食い違っている間は保存系の操作を止める（読み取りは許可する）。
 function assertEnvWritable() {
@@ -1236,7 +1236,7 @@ function openDetail(id) {
       </div>`,
         )
         .join("")
-    : '<p class="muted">まだ記録がありません。</p>';
+    : '<p class="muted">記録なし</p>';
 
   $("detail-body").innerHTML = `
     ${recipe.photoUrl ? `<img class="detail-photo" src="${esc(recipe.photoUrl)}" alt="" decoding="async">` : ""}
@@ -1245,9 +1245,9 @@ function openDetail(id) {
       <span>${esc(recipe.type || "")}</span>
       <span>${servingsOf(recipe)}人前</span>
       ${formatTimeMin(recipe.timeMin) ? `<span>${formatTimeMin(recipe.timeMin)}</span>` : ""}
-      ${recipe.author ? `<span>レシピ開発者：${esc(recipe.author)}</span>` : ""}
+      ${recipe.author ? `<span>${esc(recipe.author)}</span>` : ""}
       <span>${stats.count}回調理済み</span>
-      ${stats.last ? `<span>最後に作った日 ${formatDateJa(stats.last)}</span>` : ""}
+      ${stats.last ? `<span>前回 ${formatDateJa(stats.last)}</span>` : ""}
     </div>
     ${arumonoBadgeHtml(recipe) || manualTags(recipe).length ? `<div class="tag-list">${arumonoBadgeHtml(recipe)}${manualTags(recipe).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
     ${recipe.memo ? `<p>${esc(recipe.memo)}</p>` : ""}
@@ -1258,21 +1258,21 @@ function openDetail(id) {
       mainById,
     )}
     ${ingredientSection(
-      "＋α材料（あってもいいもの）",
+      "＋α材料",
       ingredients.filter((i) => i.kind === "plus"),
       mainById,
     )}
     <div class="btn-row detail-actions">
       <div class="btn-group">
-        ${recipe.url ? `<a class="btn btn-primary" href="${esc(recipe.url)}" target="_blank" rel="noopener" style="text-decoration:none"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>作り方を開く</a>` : ""}
-        <button class="btn" type="button" id="detail-shopping"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ送る</button>
+        ${recipe.url ? `<a class="btn btn-primary" href="${esc(recipe.url)}" target="_blank" rel="noopener" style="text-decoration:none"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>作り方</a>` : ""}
+        <button class="btn" type="button" id="detail-shopping"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>
       </div>
       <div class="btn-group">
         <button class="btn" type="button" id="detail-edit"><i class="fa-solid fa-pen" aria-hidden="true"></i>編集</button>
         <button class="btn btn-danger" type="button" id="detail-delete"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
       </div>
     </div>
-    <h3>予定・記録を追加</h3>
+    <h3>予定・記録</h3>
     <form id="detail-plan-form" class="plan-form">
       <input type="date" id="detail-plan-date" value="${todayStr()}" required>
       <select id="detail-plan-meal" aria-label="時間帯">${mealOptionsHtml("")}</select>
@@ -1282,7 +1282,7 @@ function openDetail(id) {
       </select>
       <button class="btn btn-primary" type="submit"><i class="fa-solid fa-plus" aria-hidden="true"></i>追加</button>
     </form>
-    <h3>予定・記録の履歴</h3>
+    <h3>履歴</h3>
     ${historyHtml}
   `;
   $("detail-modal").hidden = false;
@@ -1294,7 +1294,7 @@ function openDetail(id) {
   $("detail-delete").addEventListener("click", async () => {
     if (
       !confirm(
-        `「${recipe.title}」を削除しますか？予定・記録も一緒に消えます。`,
+        `「${recipe.title}」を削除しますか？`,
       )
     )
       return;
@@ -1342,7 +1342,7 @@ function bindPlanButtons(root, after) {
         if (state.selectedDate === plan.date) state.selectedDate = el.value;
         renderAll();
         if (after) after();
-        showStatus("日付を変更しました");
+        showStatus("変更しました");
       } catch (err) {
         alert("エラー: " + err.message);
         el.value = plan.date;
@@ -1357,7 +1357,7 @@ function bindPlanButtons(root, after) {
         await apiSavePlan({ ...plan, meal: el.value });
         renderAll();
         if (after) after();
-        showStatus("時間帯を変更しました");
+        showStatus("変更しました");
       } catch (err) {
         alert("エラー: " + err.message);
         el.value = plan.meal || "";
@@ -1489,7 +1489,7 @@ function openForm(recipe) {
       bytes: dataUrlBytes(existingPhoto),
     };
     $("f-photo").value = "";
-    setPhotoMsg("登録済みの写真です。別の写真を選ぶと差し替わります。");
+    setPhotoMsg("登録済みの写真");
   } else {
     $("f-photo").value = existingPhoto;
   }
@@ -1782,8 +1782,8 @@ function pantryResultHtml({ recipe, total, matched, missing }) {
             : `<span class="badge-missing">あと${missing.length}つ</span>`
         }
       </div>
-      <div class="muted">${esc(recipe.type || "")}・${servingsOf(recipe)}人前${formatTimeMin(recipe.timeMin) ? `・${formatTimeMin(recipe.timeMin)}` : ""}・材料 ${matched}/${total} 揃ってる</div>
-      ${missing.length ? `<div class="muted">足りないもの：${missing.map((m) => esc(m.name)).join("、")}</div>` : ""}
+      <div class="muted">${esc(recipe.type || "")}・${servingsOf(recipe)}人前${formatTimeMin(recipe.timeMin) ? `・${formatTimeMin(recipe.timeMin)}` : ""}・材料 ${matched}/${total}</div>
+      ${missing.length ? `<div class="muted">不足：${missing.map((m) => esc(m.name)).join("、")}</div>` : ""}
     </div>`;
 }
 
@@ -1795,7 +1795,7 @@ function renderPantryResults() {
   const pantry = state.data.pantry || [];
   if (!pantry.length) {
     box.innerHTML =
-      '<p class="empty">常備材料を登録すると、作れるレシピとあと少しのレシピがここに並びます。</p>';
+      '<p class="empty">常備材料を登録してください。</p>';
     return;
   }
   const results = state.data.recipes
@@ -1820,13 +1820,13 @@ function renderPantryResults() {
     ${
       okList.length
         ? okList.map(pantryResultHtml).join("")
-        : '<p class="empty">常備材料だけで作れるレシピはまだありません。</p>'
+        : '<p class="empty">ありません。</p>'
     }
     <h2 class="pantry-results-title">あと少し（${nearList.length}件）</h2>
     ${
       nearList.length
         ? nearList.map(pantryResultHtml).join("")
-        : '<p class="empty">不足1〜2件のレシピはありません。</p>'
+        : '<p class="empty">ありません。</p>'
     }`;
   box.querySelectorAll("[data-pantry-recipe]").forEach((el) => {
     el.addEventListener("click", () => openDetail(el.dataset.pantryRecipe));
@@ -1909,7 +1909,7 @@ function renderDayPanel() {
         <input class="plan-date-input" type="date" value="${esc(p.date)}" data-plan-date="${esc(p.id)}" aria-label="日付を変更">
         ${recipe ? `<button class="btn btn-small" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
         ${p.status === "planned" ? `<button class="btn btn-small" type="button" data-plan-cooked="${esc(p.id)}"><i class="fa-solid fa-check" aria-hidden="true"></i>作った</button>` : ""}
-        ${p.status === "planned" && recipe ? `<button class="btn btn-small" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ送る</button>` : ""}
+        ${p.status === "planned" && recipe ? `<button class="btn btn-small" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>` : ""}
         <button class="btn btn-small btn-danger" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
       </div>`;
         })
@@ -1954,7 +1954,7 @@ function shoppingPriorityOptionsHtml(selected) {
   return ["高", "中", "低"]
     .map(
       (p) =>
-        `<option value="${p}"${p === selected ? " selected" : ""}>重要度：${p}</option>`,
+        `<option value="${p}"${p === selected ? " selected" : ""}>${p}</option>`,
     )
     .join("");
 }
@@ -1972,12 +1972,12 @@ function sortByShoppingKind(list, getKind) {
 // 送信ボタンの文言。開発環境では名前に「テスト」を含むフォルダ宛てだけ
 // 実送信できるため、選んでいるフォルダで文言を変える。
 function shoppingSendButtonLabel(folderName) {
-  if (state.isMock) return "プレビューする";
+  if (state.isMock) return "プレビュー";
   if (state.env === "dev")
     return isTestFolderName(folderName)
-      ? "テストフォルダへ送信する"
-      : "プレビューする";
-  return "送信する";
+      ? "テストへ送信"
+      : "プレビュー";
+  return "送信";
 }
 
 async function openShopping(recipeId) {
@@ -1985,22 +1985,22 @@ async function openShopping(recipeId) {
   if (!recipe) return;
   state.shoppingRecipeId = recipeId;
   const body = $("shopping-body");
-  body.innerHTML = '<p class="muted">フォルダ一覧を取得中…</p>';
+  body.innerHTML = '<p class="muted">取得中…</p>';
   $("shopping-modal").hidden = false;
 
   let folders = [];
   let folderNote = "";
   if (state.isMock) {
     folders = await loadShoppingFolders();
-    folderNote = "サンプルデータのため、フォルダもサンプルです。";
+    folderNote = "サンプルフォルダです。";
   } else {
     try {
       folders = await loadShoppingFolders();
       if (!folders.length)
         folderNote =
-          "フォルダが取得できませんでした。GASのスクリプトプロパティ SHOPPING_GAS_URL を確認してください。";
+          "フォルダを取得できません。SHOPPING_GAS_URLを確認してください。";
     } catch (err) {
-      folderNote = "フォルダ取得エラー: " + err.message;
+      folderNote = "取得エラー: " + err.message;
     }
   }
 
@@ -2032,19 +2032,19 @@ async function openShopping(recipeId) {
     .join("");
 
   body.innerHTML = `
-    <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）の材料を送ります。分量は換算せず、そのまま送ります。常備材料は最初からチェックを外してあります。家にあるものもチェックを外してください。サブ材料・＋α材料は必要なものだけチェックしてください。</p>
+    <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）<br><span class="muted">常備・代替・＋αは初期オフ。</span></p>
     ${state.envMismatch ? `<p class="env-warning">${esc(envMismatchMessage())}</p>` : ""}
-    ${state.env === "dev" && !state.isMock ? '<p class="status-msg">開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。それ以外のフォルダ宛ては送信を止めて、プレビューだけ表示します。</p>' : ""}
+    ${state.env === "dev" && !state.isMock ? '<p class="status-msg">開発では「テスト」フォルダのみ送信可。</p>' : ""}
     ${folderNote ? `<p class="muted">${esc(folderNote)}</p>` : ""}
-    <label class="field">送り先フォルダ
+    <label class="field">送り先
       <select id="shopping-folder">
         ${folders.map((f) => `<option value="${esc(f.folderId)}">${esc(f.name)}</option>`).join("")}
       </select>
     </label>
-    <label class="field">レシピ名（各材料のメモ欄に入ります）
+    <label class="field">レシピ名
       <input id="shopping-title" type="text" value="${esc(recipe.title)}">
     </label>
-    <div>${itemsHtml || '<p class="muted">材料が登録されていません。</p>'}</div>
+    <div>${itemsHtml || '<p class="muted">材料がありません。</p>'}</div>
     <div class="btn-row">
       <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span id="shopping-send-label">${esc(shoppingSendButtonLabel(folders.length ? folders[0].name : ""))}</span></button>
       <button class="btn" type="button" data-close="shopping"><i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル</button>
@@ -2134,7 +2134,7 @@ async function sendShopping(force) {
   };
   const result = $("shopping-result");
   if (!items.length) {
-    result.innerHTML = '<p class="muted">送る材料が選ばれていません。</p>';
+    result.innerHTML = '<p class="muted">材料を選んでください。</p>';
     return;
   }
 
@@ -2148,15 +2148,15 @@ async function sendShopping(force) {
   if (state.isMock || devGuard) {
     result.innerHTML = `${
       devGuard
-        ? `<p class="status-msg">送信エラー: 開発環境では名前に「テスト」を含むフォルダへだけ実際に送信できます。「${esc(payload.folderName || "(未選択)")}」は対象外のため、送信を止めました。テスト用フォルダを選ぶと実際に送信できます。</p>`
+        ? `<p class="status-msg">開発では「テスト」フォルダのみ送信可。プレビューを表示します。</p>`
         : ""
-    }<h3>送信プレビュー（実際には送っていません）</h3>
+    }<h3>プレビュー（未送信）</h3>
       <pre class="preview">${esc(
-        `フォルダ: ${payload.folderName || "(未選択)"}\nレシピ: ${payload.title}（材料ごとにメモを作成）\n` +
+        `送り先: ${payload.folderName || "(未選択)"}\nレシピ: ${payload.title}\n` +
           items
             .map(
               (i) =>
-                `・${i.itemName}（${shoppingKindLabel(i.kind, i.subForName)}・重要度：${i.priority}）`,
+                `・${i.itemName}（${shoppingKindLabel(i.kind, i.subForName)}・${i.priority}）`,
             )
             .join("\n"),
       )}</pre>`;
@@ -2166,17 +2166,17 @@ async function sendShopping(force) {
   try {
     const res = await gasPost("sendToShopping", payload);
     if (res.duplicate) {
-      result.innerHTML = `<p class="status-msg">同じフォルダに「${esc(payload.title)}」の材料が既に送られています。</p>
-        <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>それでも新しく作る</button></div>`;
+      result.innerHTML = `<p class="status-msg">既に送信済みです。</p>
+        <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>新しく作る</button></div>`;
       $("shopping-force").addEventListener("click", () => sendShopping(true));
       return;
     }
     if (res.preview) {
       result.innerHTML =
-        '<p class="status-msg">GAS側（ENV=dev）で送信が止められました。開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。</p>';
+        '<p class="status-msg">開発環境のため未送信です。「テスト」フォルダを選んでください。</p>';
       return;
     }
-    result.innerHTML = `<p class="status-msg">送信しました（${esc(res.itemCount != null ? res.itemCount : items.length)}件）。shopping-memoで確認してください。</p>`;
+    result.innerHTML = `<p class="status-msg">送信しました（${esc(res.itemCount != null ? res.itemCount : items.length)}件）。</p>`;
   } catch (err) {
     result.innerHTML = `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`;
   }
@@ -2311,7 +2311,7 @@ function renderPantry() {
           return `<span class="chip static${low ? " is-low" : ""}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-low" data-pantry-low="${idx}" aria-label="${esc(toggleLabel)}" aria-pressed="${low}" title="${esc(toggleLabel)}" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-cart-plus" aria-hidden="true"></i></button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
         })
         .join("")
-    : '<span class="muted">まだ登録がありません。</span>';
+    : '<span class="muted">未登録</span>';
   box.querySelectorAll("[data-pantry-remove]").forEach((el) => {
     el.addEventListener("click", async () => {
       const item = (state.data.pantry || [])[Number(el.dataset.pantryRemove)];
@@ -2322,7 +2322,7 @@ function renderPantry() {
           (e) => e.name !== pantryItemName(item),
         );
         renderAll();
-        showStatus("常備材料から削除しました");
+        showStatus("削除しました");
       } catch (err) {
         alert("エラー: " + err.message);
       }
@@ -2345,17 +2345,17 @@ function renderPantryLowMsg() {
     const { name } = state.pantryFolderPrompt;
     const options = state.folderOptions || [];
     html += `<div class="pantry-low-box status-msg">
-      <p>「${esc(name)}」を補充リストに入れます。送り先の補充先フォルダが未設定です。フォルダを選んでください（設定画面でも変更できます）。</p>
-      <label class="field">補充先フォルダ
+      <p>「${esc(name)}」の補充先を選んでください。</p>
+      <label class="field">補充先
         <select id="pantry-prompt-folder">
-          <option value="">フォルダを選んでください</option>
+          <option value="">選んでください</option>
           ${options.map((f) => `<option value="${esc(f.folderId)}">${esc(f.name)}</option>`).join("")}
         </select>
       </label>
-      ${options.length ? "" : '<p class="muted">フォルダ一覧を取得中です。表示されない場合は設定画面でGAS URLとSHOPPING_GAS_URLを確認してください。</p>'}
+      ${options.length ? "" : '<p class="muted">フォルダ取得中…</p>'}
       <div class="btn-row">
-        <button class="btn btn-primary" type="button" id="pantry-prompt-save"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>このフォルダに保存して送る</button>
-        <button class="btn" type="button" id="pantry-prompt-settings">設定画面で選ぶ</button>
+        <button class="btn btn-primary" type="button" id="pantry-prompt-save"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>保存して送る</button>
+        <button class="btn" type="button" id="pantry-prompt-settings">設定で選ぶ</button>
       </div>
     </div>`;
   }
@@ -2364,8 +2364,8 @@ function renderPantryLowMsg() {
   }
   (state.pantrySendErrors || []).forEach((e, i) => {
     html += `<div class="pantry-low-box status-msg">
-      <p>「${esc(e.name)}」を補充リストに入れられませんでした（${esc(e.message)}）。「なくなりそう」の状態は保持しています。</p>
-      <div class="btn-row"><button class="btn btn-primary" type="button" data-pantry-resend="${i}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>もう一度試す</button></div>
+      <p>「${esc(e.name)}」を送れませんでした（${esc(e.message)}）。</p>
+      <div class="btn-row"><button class="btn btn-primary" type="button" data-pantry-resend="${i}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>再試行</button></div>
     </div>`;
   });
   box.innerHTML = html;
@@ -2375,7 +2375,7 @@ function renderPantryLowMsg() {
       const select = $("pantry-prompt-folder");
       const folderId = select ? select.value : "";
       if (!folderId) {
-        alert("補充先フォルダを選んでください");
+        alert("補充先を選んでください");
         return;
       }
       const folderName =
@@ -2429,12 +2429,12 @@ async function sendPantryLowWithFeedback(name, matchName) {
     );
     if (res.preview) {
       state.pantryLowMsg = res.devGuard
-        ? `送信プレビュー（実際には送っていません）: 開発環境では名前に「テスト」を含むフォルダへだけ実際に送信できます。補充先「${settings.pantryFolderName || res.folderName || "(未選択)"}」は対象外のため、「${name}」は補充リストに入れていません。`
-        : `送信プレビュー（実際には送っていません）: フォルダ「${settings.pantryFolderName || res.folderName || "(未選択)"}」の補充リストへ「${name}」（常備材料の補充・重要度：高）を入れます。`;
+        ? `プレビュー（未送信）: 開発では「テスト」フォルダのみ送信可。`
+        : `プレビュー（未送信）: 「${settings.pantryFolderName || res.folderName || "(未選択)"}」へ「${name}」を入れます。`;
     } else if (res.alreadyExists) {
-      state.pantryLowMsg = `「${name}」は既に補充リストに入っているため、重複追加しませんでした。`;
+      state.pantryLowMsg = `「${name}」は補充リストにあります。`;
     } else {
-      state.pantryLowMsg = `「${name}」を補充リストに入れました。shopping-memoで確認してください。`;
+      state.pantryLowMsg = `「${name}」を補充リストに入れました。`;
     }
   } catch (err) {
     state.pantryLowMsg = "";
@@ -2461,7 +2461,7 @@ async function togglePantryLow(idx) {
   renderAll();
   if (!newLow) {
     // 「十分」に戻してもshopping-memo側のアイテムは消さない
-    state.pantryLowMsg = `「${name}」を十分に戻しました。shopping-memo側のアイテムは消しません。`;
+    state.pantryLowMsg = `「${name}」を十分に戻しました。shopping-memo側のアイテムは削除していません。`;
     state.pantrySendErrors = state.pantrySendErrors.filter(
       (e) => !(e.name === name && e.matchName === matchName),
     );
@@ -2484,7 +2484,7 @@ async function refreshPantryFolderOptions() {
     await loadShoppingFolders();
   } catch (err) {
     const msg = $("pantry-folder-msg");
-    if (msg) msg.textContent = "フォルダ取得エラー: " + err.message;
+    if (msg) msg.textContent = "取得エラー: " + err.message;
   }
   renderPantryFolderSetting();
 }
@@ -2515,7 +2515,7 @@ async function addPantryItem() {
       isSamePantryItem(item, name, matchName),
     )
   ) {
-    $("pantry-msg").textContent = `「${name}」は既に常備材料に登録されています。`;
+    $("pantry-msg").textContent = `「${name}」は登録済みです。`;
     return;
   }
   try {
@@ -2526,9 +2526,7 @@ async function addPantryItem() {
       delete matchInput.dataset.touched;
     }
     $("pantry-msg").textContent =
-      matchName && matchName !== name
-        ? `「${name}」を常備材料に登録しました（照合名：${matchName}）。`
-        : `「${name}」を常備材料に登録しました。`;
+      `「${name}」を登録しました。`;
     renderAll();
   } catch (err) {
     alert("エラー: " + err.message);
@@ -2691,22 +2689,22 @@ function init() {
   $("f-photo-file").addEventListener("change", async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    setPhotoMsg("写真を読み込み中…");
+    setPhotoMsg("読み込み中…");
     try {
       const photo = await resizeImageFile(file);
       pendingPhoto = photo;
       $("f-photo").value = "";
       updatePhotoPreview();
-      let msg = `写真を選択しました（${photo.width}×${photo.height}px、約${formatBytes(photo.bytes)}）。保存すると${state.isMock ? "この端末内に保存されます" : "Googleドライブに保存されます"}。`;
+      let msg = `写真を選択しました（約${formatBytes(photo.bytes)}）。`;
       if (state.isMock && photo.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
         msg +=
-          " サイズが大きいため、端末内の保存容量（localStorage）を圧迫する可能性があります。";
+          " 容量を圧迫する可能性があります。";
       }
       setPhotoMsg(msg);
     } catch (err) {
       clearPendingPhoto();
       updatePhotoPreview();
-      setPhotoMsg("写真を読み込めませんでした: " + err.message);
+      setPhotoMsg("読み込めませんでした: " + err.message);
     }
   });
   $("f-photo-remove").addEventListener("click", () => {
@@ -2719,12 +2717,12 @@ function init() {
     const url = $("f-url").value.trim();
     const msg = $("f-meta-msg");
     if (!url) {
-      msg.textContent = "先に作り方URLを入力してください。";
+      msg.textContent = "URLを入力してください。";
       return;
     }
     if (state.isMock) {
       msg.textContent =
-        "サンプルモードでは自動取得できません。GASを設定すると使えます。タイトルと写真URLは手入力してください。";
+        "サンプルでは自動取得できません。手入力してください。";
       return;
     }
     msg.textContent = "取得中…";
@@ -2738,14 +2736,14 @@ function init() {
       }
       msg.textContent =
         res.title || res.image
-          ? "取得しました。内容を確認して、必要なら直してください。"
-          : "このサイトからは取得できませんでした。手入力してください。";
+          ? "取得しました。"
+          : "取得できませんでした。手入力してください。";
     } catch (err) {
       msg.textContent =
-        "取得できませんでした（" + err.message + "）。手入力してください。";
+        "取得失敗（" + err.message + "）。手入力してください。";
     }
   });
-  // 入力欄でのEnterでは保存されないようにする（保存は「保存する」ボタンから）
+  // 入力欄でのEnterでは保存されないようにする（保存は「保存」ボタンから）
   preventEnterSubmit($("recipe-form"));
   $("recipe-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2764,12 +2762,12 @@ function init() {
           // モックでは縮小済みdataURLをそのまま保存して見た目確認できるようにする
           if (pendingPhoto.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
             setPhotoMsg(
-              `写真のサイズが大きい（約${formatBytes(pendingPhoto.bytes)}）ため、端末内の保存容量を圧迫する可能性があります。`,
+              `写真が大きいため（約${formatBytes(pendingPhoto.bytes)}）、容量を圧迫する可能性があります。`,
             );
           }
           recipe.photoUrl = pendingPhoto.dataUrl;
         } else {
-          setPhotoMsg("写真をGoogleドライブへアップロード中…");
+          setPhotoMsg("アップロード中…");
           // アップロードに失敗したら例外で止まり、レシピは保存されない
           recipe.photoUrl = await apiUploadPhoto(pendingPhoto);
         }
@@ -2795,20 +2793,20 @@ function init() {
     try {
       await loadData();
       $("settings-msg").textContent =
-        `保存しました。現在の環境：${state.env === "dev" ? "開発" : "本番"}${state.isMock ? "（GAS未設定のためサンプルデータ）" : ""}`;
+        `保存しました（${state.env === "dev" ? "開発" : "本番"}${state.isMock ? "・サンプル" : ""}）。`;
     } catch (err) {
       $("settings-msg").textContent =
-        "読み込みエラー: " + err.message + "（URLを確認してください）";
+        "読み込み失敗: " + err.message;
     }
   });
   $("settings-test").addEventListener("click", async () => {
     const env = detectEnv();
     const url = ($("gas-" + env).value || "").trim();
     if (!url) {
-      $("settings-msg").textContent = "現在の環境のGAS URLが未入力です。";
+      $("settings-msg").textContent = "GAS URLが未入力です。";
       return;
     }
-    $("settings-msg").textContent = "接続テスト中…";
+    $("settings-msg").textContent = "確認中…";
     try {
       const res = await fetch(
         url + (url.includes("?") ? "&" : "?") + "action=list",
@@ -2820,28 +2818,28 @@ function init() {
           `接続OK（レシピ ${(data.recipes || []).length}件）` +
           (gasEnv
             ? checkEnvMismatch(env, gasEnv)
-              ? `。ただし警告：${envLabel(env)}用の画面ですが、接続先は${envLabel(gasEnv)}用のGASです。URLを確認してください。`
-              : `。接続先は${envLabel(gasEnv)}用で合っています。`
-            : "。接続先の環境は確認できませんでした（古いGASの可能性があります）。");
+              ? `。警告：接続先は${envLabel(gasEnv)}用です。URLを確認してください。`
+              : `。接続先は${envLabel(gasEnv)}用です。`
+            : "。接続先の環境は不明です。");
       } else {
         $("settings-msg").textContent =
-          "応答はありましたがエラーでした: " + (data && data.error);
+          "エラー: " + (data && data.error);
       }
     } catch (err) {
-      $("settings-msg").textContent = "接続できませんでした: " + err.message;
+      $("settings-msg").textContent = "接続失敗: " + err.message;
     }
   });
   $("pantry-folder-load").addEventListener("click", async () => {
     const msg = $("pantry-folder-msg");
-    msg.textContent = "フォルダ一覧を取得中…";
+    msg.textContent = "取得中…";
     try {
       const folders = await loadShoppingFolders();
       renderPantryFolderSetting();
       msg.textContent = folders.length
-        ? `フォルダを${folders.length}件取得しました。選んで「補充先を保存」を押してください。`
-        : "フォルダが取得できませんでした。GASのスクリプトプロパティ SHOPPING_GAS_URL を確認してください。";
+        ? `フォルダを${folders.length}件取得しました。`
+        : "フォルダを取得できません。SHOPPING_GAS_URLを確認してください。";
     } catch (err) {
-      msg.textContent = "フォルダ取得エラー: " + err.message;
+      msg.textContent = "取得エラー: " + err.message;
     }
   });
   $("pantry-folder-save").addEventListener("click", async () => {
@@ -2858,8 +2856,8 @@ function init() {
         pantryFolderName: folderName,
       });
       msg.textContent = folderId
-        ? `補充先フォルダを「${folderName}」に保存しました。`
-        : "補充先フォルダを未設定に戻しました。";
+        ? `補充先を「${folderName}」に保存しました。`
+        : "補充先を未設定に戻しました。";
       renderPantryFolderSetting();
       // フォルダ未設定で止まっていた「なくなりそう」があれば続けて送る
       if (folderId && state.pantryFolderPrompt) {
@@ -2873,17 +2871,15 @@ function init() {
     }
   });
   $("mock-reset").addEventListener("click", async () => {
-    if (!confirm("サンプルデータを初期状態に戻しますか？")) return;
+    if (!confirm("サンプルを初期化しますか？")) return;
     localStorage.removeItem(LS.mock);
     await loadData();
-    showStatus("サンプルデータを初期化しました");
+    showStatus("初期化しました");
   });
 
   loadData().catch((err) => {
     showStatus(
-      "データの読み込みに失敗しました: " +
-        err.message +
-        "（設定画面でGAS URLを確認してください）",
+      "読み込み失敗: " + err.message + "（GAS URLを確認）",
     );
     // 失敗時も画面が真っ白にならないようサンプルで表示
     state.isMock = true;
