@@ -1065,9 +1065,13 @@ legend {
   border: 1px solid var(--border);
   background: #fff;
   border-radius: 8px;
-  width: 2.4rem;
+  width: 2rem;
+  min-height: 2.25rem;
+  align-self: center;
+  padding: 0;
   cursor: pointer;
   color: var(--muted);
+  font-size: 0.85rem;
 }
 
 /* どのタブでも右下に出る「上部に戻る」ボタン（モーダルより下の重なり順） */
@@ -1665,24 +1669,9 @@ pre.preview {
   margin: 0 0 0.6rem;
   font-size: 0.9rem;
 }
-.ingredient-bulk-register {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.7rem;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid #e3c493;
-  border-radius: 10px;
-  background: #fff8ee;
-  color: #8a5a1f;
-  font-size: 0.9rem;
-}
-.ingredient-bulk-register[hidden] {
-  display: none;
-}
 .ingredient-row {
   grid-template-columns: minmax(0, 1fr) 130px auto auto;
+  gap: 0.4rem;
 }
 .ingredient-row.sub {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px auto auto;
@@ -1717,9 +1706,13 @@ pre.preview {
   border: 1px solid var(--border);
   background: #fff;
   border-radius: 8px;
-  padding: 0 0.55rem;
+  min-height: 2.25rem;
+  align-self: center;
+  padding: 0.2rem 0.45rem;
   cursor: pointer;
   color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.2;
   white-space: nowrap;
 }
 .ingredient-note-btn.is-on {
@@ -1734,8 +1727,9 @@ pre.preview {
   width: 100%;
   min-width: 0;
 }
-.ingredient-name-option-create {
+.ingredient-name-option-empty {
   background: #fff8ee;
+  cursor: default;
 }
 .ingredient-note-toggle {
   display: inline-flex;
@@ -1772,4 +1766,9 @@ pre.preview {
   color: var(--muted);
   font-size: 0.88em;
   overflow-wrap: anywhere;
+}
+
+.alias-name-chips[hidden],
+#alias-name-add[hidden] {
+  display: none;
 }

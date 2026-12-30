@@ -141,7 +141,8 @@ function autoAliasCategory(row) {
 }
 
 // 別名の1行をそろえる。aliases は配列でもカンマ区切り文字列でも受ける。
-// canonical = 主な名前、aliases = 同列の別名、parent = 親項目の主な名前、
+// canonical = 食品名（1食品に1つ）、aliases = 旧データの別名（読み取り・照合用のみ）、
+// parent = 親項目の食品名、
 // category = カテゴリ（プルダウン選択。空なら未分類）。
 function normalizeAliasRow(row) {
   const canonical = String((row && row.canonical) || "").trim();
@@ -174,7 +175,7 @@ function aliasRowNames(row) {
   const r = normalizeAliasRow(row);
   return [r.canonical, ...r.aliases].filter(Boolean);
 }
-// 保存されている行をそろえる。同じ主な名前の行は1行にまとめる。
+// 保存されている行をそろえる。同じ食品名の行は1行にまとめる。
 function normalizeAliasRows(rows) {
   const result = [];
   const byCanonical = new Map();
@@ -200,9 +201,9 @@ function normalizeAliasRows(rows) {
   });
   return result;
 }
-// 実効の別名表を作る。名前の取り合いは主な名前を優先し、
+// 実効の別名表を作る。名前の取り合いは食品名を優先し、
 // 別名同士が重なった場合は先の行を優先して、負けた側の別名表示を外す。
-// 親は主な名前にそろえ、存在しない親・自分自身・循環は外す。
+// 親は食品名にそろえ、存在しない親・自分自身・循環は外す。
 function prepareAliasRows(rows) {
   const prepared = normalizeAliasRows(rows).map((row) => ({ ...row }));
   const byCanonical = new Map(
@@ -246,9 +247,9 @@ function prepareAliasRows(rows) {
   return prepared;
 }
 
-let aliasMap = new Map(); // 正規化した別名 -> 正規化した主な名前
-let canonicalDisplayMap = new Map(); // 正規化した主な名前 -> 表示用の主な名前
-let aliasParentMap = new Map(); // 正規化した主な名前 -> 正規化した親の主な名前
+let aliasMap = new Map(); // 正規化した別名 -> 正規化した食品名
+let canonicalDisplayMap = new Map(); // 正規化した食品名 -> 表示用の食品名
+let aliasParentMap = new Map(); // 正規化した食品名 -> 正規化した親の食品名
 function buildAliasMap(aliases) {
   aliasMap = new Map();
   canonicalDisplayMap = new Map();
@@ -294,7 +295,7 @@ function resolveName(value) {
   const stripped = normalizeName(stripParenthetical(value));
   return aliasMap.get(stripped) || stripped;
 }
-// 主な名前の祖先（自分自身を含む）を返す。循環があっても止まる。
+// 食品名の祖先（自分自身を含む）を返す。循環があっても止まる。
 function aliasAncestors(resolved) {
   const result = new Set();
   let current = resolved;
@@ -314,7 +315,7 @@ function namesMatch(a, b) {
   if (ra === rb) return true;
   return aliasAncestors(ra).has(rb) || aliasAncestors(rb).has(ra);
 }
-// 項目の子孫（主な名前の正規化キー）の集合。親選択の循環防止に使う。
+// 項目の子孫（食品名の正規化キー）の集合。親選択の循環防止に使う。
 function aliasDescendantKeys(rows, canonical) {
   const childrenByParent = new Map();
   (rows || []).forEach((row) => {
@@ -337,7 +338,7 @@ function aliasDescendantKeys(rows, canonical) {
   }
   return result;
 }
-// 入力欄の「名前, 別名, …」を名前の並びにする（最初の名前が主な名前）
+// 入力欄の名前を並びにする。親子まとめて登録でカンマ区切りの子を分ける用途のみ。
 function parseAliasNames(input) {
   const names = [];
   const seen = new Set();
@@ -355,7 +356,9 @@ function parseAliasNames(input) {
 // 無ければ保存する行 { row } を返す。
 function validateAliasInput(names, parent, category, editingCanonical, rows) {
   const cleanNames = parseAliasNames((names || []).join(","));
-  if (!cleanNames.length) return { error: "名前を入力してください" };
+  if (!cleanNames.length) return { error: "食品名を入力してください" };
+  if (new Set(cleanNames.map((n) => normalizeName(n))).size > 1)
+    return { error: "食品名は1つだけ登録できます" };
   const canonical = cleanNames[0];
   const canonicalKey = normalizeName(canonical);
   const editingKey = normalizeName(editingCanonical || "");
@@ -376,15 +379,15 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
         error: `「${name}」は登録済みです`,
         duplicateName: name,
         duplicateCanonical: duplicatedRow.canonical,
-        duplicateNames: aliasRowNames(duplicatedRow),
+        duplicateNames: [duplicatedRow.canonical],
       };
   }
   let parentCanonical = "";
   let missingParent = "";
   if (parentName) {
-    if (cleanNames.some((n) => normalizeName(n) === parentKey))
+    if (normalizeName(canonical) === parentKey)
       return { error: "自分自身は親にできません" };
-    // 親は主な名前でも別名でも指定できる
+    // 親は食品名で指定する。旧データの別名で入力された場合は食品名へ寄せる。
     const parentRow = effective.find((row) =>
       aliasRowNames(row).some((n) => normalizeName(n) === parentKey),
     );
@@ -408,7 +411,7 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
   return {
     row: {
       canonical,
-      aliases: cleanNames.slice(1),
+      aliases: [],
       parent: parentCanonical,
       category: categoryName,
     },
@@ -416,7 +419,7 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
   };
 }
 // 親子まとめて登録用に、保存する全行を作る。
-// 子は1つずつ別項目にし、登録済みの子は別名を残したまま親を設定／変更する。
+// 子は1つずつ別項目にし、登録済みの子は親を設定／変更する（旧別名は保存時に消す）。
 // 親が未登録なら missingParent に入れて返し、確認後に親項目も作る。
 function buildAliasFamilyRows(parentName, childNames, category, rows) {
   const parentInput = String(parentName || "").trim();
@@ -522,6 +525,7 @@ function buildAliasFamilyRows(parentName, childNames, category, rows) {
     if (!rawChild) return;
     const beforeParent = rawChild.parent || "";
     const beforeCategory = rawChild.category || "";
+    rawChild.aliases = [];
     rawChild.parent = parentCanonical;
     if (familyCategory) rawChild.category = familyCategory;
     if (
@@ -542,9 +546,9 @@ function buildAliasFamilyRows(parentName, childNames, category, rows) {
     childCount: childPlans.length,
   };
 }
-// 親入力の候補。入力途中の文字列で主な名前・別名を部分一致検索し、
+// 親入力の候補。入力途中の文字列で食品名を部分一致検索し（旧別名は検索だけ拾う）、
 // 編集中の項目とその子孫（循環になるもの）、フォームで入力中の名前は除く。
-// 前方一致・主な名前の一致を先に出し、カテゴリの定番順で並べる。
+// 前方一致・食品名の一致を先に出し、カテゴリの定番順で並べる。
 function aliasParentCandidates(query, rows, editingCanonical, formNames) {
   const q = normalizeName(query || "");
   const effective = prepareAliasRows(rows || []);
@@ -580,9 +584,10 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames) {
     const category = aliasEffectiveCategory(row, effective);
     candidates.push({
       canonical: row.canonical,
-      aliases: row.aliases || [],
-      names,
-      matchedName: best.name,
+      aliases: [],
+      names: [row.canonical],
+      matchedName: row.canonical,
+      exactMatch: names.some((name) => normalizeName(name) === q),
       parent: row.parent || "",
       category,
       score: best.score,
@@ -600,8 +605,7 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames) {
     .slice(0, 20)
     .map(({ score, categoryRank, ...candidate }) => candidate);
 }
-// 親子まとめて登録の子の候補。既存項目を1件として出し、
-// 同じ意味の名前を全部並べる（例: 豚バラ肉＝豚バラ）。
+// 親子まとめて登録の子の候補。既存項目は食品名1つだけを表示する。
 // 候補に無い未登録名は、そのままチップとして追加して新規の子にできる。
 // すでに入力済みの子と、親として入力中の項目は候補から除く。
 function aliasChildCandidates(query, rows, parentName, formNames) {
@@ -637,9 +641,10 @@ function aliasChildCandidates(query, rows, parentName, formNames) {
     const category = aliasEffectiveCategory(row, effective);
     candidates.push({
       canonical: row.canonical,
-      aliases: row.aliases || [],
-      names,
-      matchedName: best.name,
+      aliases: [],
+      names: [row.canonical],
+      matchedName: row.canonical,
+      exactMatch: names.some((name) => normalizeName(name) === q),
       parent: row.parent || "",
       category,
       score: best.score,
@@ -658,9 +663,8 @@ function aliasChildCandidates(query, rows, parentName, formNames) {
     .map(({ score, categoryRank, ...candidate }) => candidate);
 }
 // 食品マスタの候補。既存レシピの材料名は使わず、食品マスタに
-// 登録した項目だけを部分一致で出す。候補は項目単位で、
-// 「豚バラ肉＝豚バラ」のように同じ意味の名前を全部表示する。
-// name は選択時に材料名へ入れる名前（入力に一致した名前）。
+// 登録した項目だけを部分一致で出す。表示・選択とも食品名1つだけ
+// （旧別名は検索で拾うだけ）。
 function foodMasterCandidates(query, rows) {
   const q = normalizeName(query || "");
   if (!q) return [];
@@ -687,14 +691,15 @@ function foodMasterCandidates(query, rows) {
     const category = aliasEffectiveCategory(row, effective);
     candidates.push({
       type: "existing",
-      name: best.name,
-      matchedName: best.name,
+      name: row.canonical,
+      matchedName: row.canonical,
+      exactMatch: names.some((name) => normalizeName(name) === q),
       canonical: row.canonical,
-      aliases: row.aliases || [],
-      names,
+      aliases: [],
+      names: [row.canonical],
       parent: row.parent || "",
       category,
-      isCanonical: best.name === row.canonical,
+      isCanonical: true,
       score: best.score,
       categoryRank: categoryRank(category),
     });
@@ -714,71 +719,27 @@ function foodMasterCandidates(query, rows) {
 function aliasNameCandidates(query, rows) {
   return foodMasterCandidates(query, rows);
 }
-// 名前そのもの（同じ意味の名前を含む）が食品マスタにある項目を返す。
-// 括弧書きを除いただけの一致は、選択済みとはみなさない。
+// 食品名そのものが食品マスタにある項目を返す。
+// 旧データの別名だけが一致する名前は、選択済みとはみなさない。
 function findFoodMasterItem(name, rows) {
   const key = normalizeName(name || "");
   if (!key) return null;
-  const row = prepareAliasRows(rows || []).find((item) =>
-    aliasRowNames(item).some((n) => normalizeName(n) === key),
+  const effective = prepareAliasRows(rows || []);
+  const row = effective.find(
+    (item) => normalizeName(item.canonical) === key,
   );
   if (!row) return null;
-  const names = aliasRowNames(row);
   return {
     canonical: row.canonical,
-    aliases: row.aliases || [],
-    names,
-    matchedName: names.find((n) => normalizeName(n) === key) || row.canonical,
+    aliases: [],
+    names: [row.canonical],
+    matchedName: row.canonical,
     parent: row.parent || "",
-    category: aliasEffectiveCategory(row, prepareAliasRows(rows || [])),
+    category: aliasEffectiveCategory(row, effective),
   };
 }
 function isFoodMasterName(name, rows) {
   return !!findFoodMasterItem(name, rows);
-}
-// 入力した名前がマスタに無ければ、新規登録用の候補を返す。
-function foodMasterCreateCandidate(query, rows) {
-  const name = String(query || "").trim();
-  if (!name || findFoodMasterItem(name, rows)) return null;
-  return { type: "create", name, canonical: name, names: [name] };
-}
-// 新規食品を足した食品マスタ全行を作る。既にある名前なら足さない。
-function buildFoodMasterRowsWithNew(name, rows) {
-  const built = buildFoodMasterRowsWithNewNames([name], rows);
-  return {
-    rows: built.rows,
-    item: built.items[0] || null,
-    created: built.createdNames.length > 0,
-  };
-}
-// 複数の新規食品をまとめて足した食品マスタ全行を作る。
-// 既にある名前（同じ意味の名前を含む）と、入力内の重複は足さない。
-function buildFoodMasterRowsWithNewNames(names, rows) {
-  let nextRows = normalizeAliasRows(rows || []);
-  const seen = new Set();
-  const cleanNames = [];
-  (names || []).forEach((name) => {
-    const cleanName = String(name || "").trim();
-    const key = normalizeName(cleanName);
-    if (!cleanName || !key || seen.has(key)) return;
-    seen.add(key);
-    cleanNames.push(cleanName);
-  });
-  const createdNames = [];
-  cleanNames.forEach((cleanName) => {
-    if (findFoodMasterItem(cleanName, nextRows)) return;
-    nextRows = [
-      ...nextRows,
-      { canonical: cleanName, aliases: [], parent: "", category: "" },
-    ];
-    createdNames.push(cleanName);
-  });
-  return {
-    rows: nextRows,
-    names: cleanNames,
-    createdNames,
-    items: cleanNames.map((name) => findFoodMasterItem(name, nextRows)),
-  };
 }
 // 材料行の選択状態を検証する。名前があるのに食品マスタから
 // 選ばれていない行があれば、保存を止めるための情報を返す。
@@ -799,7 +760,7 @@ function validateIngredientSelections(entries) {
       return {
         index: i,
         name,
-        error: `「${name}」は未確定です。食品マスタの候補から選ぶか、「食品マスタに登録して使う」を押してください。`,
+        error: `「${name}」は食品マスタにありません。先に食品マスタで登録してください。`,
       };
   }
   return null;
@@ -1011,7 +972,7 @@ function seedMockData() {
           amount: "200g",
           subForId: "",
         },
-        { id: "o2", kind: "main", name: "玉葱", amount: "1/2個", subForId: "" },
+        { id: "o2", kind: "main", name: "玉ねぎ", amount: "1/2個", subForId: "" },
         { id: "o3", kind: "main", name: "たまご", amount: "3個", subForId: "" },
         { id: "o4", kind: "main", name: "お米", amount: "2合", subForId: "" },
         {
@@ -1062,29 +1023,29 @@ function seedMockData() {
     (name) => ({ name, createdAt: fmt(today), low: false }),
   );
   const aliases = [
-    { canonical: "鶏もも肉", aliases: ["鶏モモ肉", "とりもも肉"], parent: "", category: "肉" },
-    { canonical: "鶏むね肉", aliases: ["鶏ムネ肉", "とりむね肉"], parent: "", category: "肉" },
-    { canonical: "玉ねぎ", aliases: ["玉葱", "オニオン"], parent: "", category: "野菜" },
-    { canonical: "にんじん", aliases: ["人参"], parent: "", category: "野菜" },
-    { canonical: "じゃがいも", aliases: ["馬鈴薯"], parent: "", category: "野菜" },
+    { canonical: "鶏もも肉", aliases: [], parent: "", category: "肉" },
+    { canonical: "鶏むね肉", aliases: [], parent: "", category: "肉" },
+    { canonical: "玉ねぎ", aliases: [], parent: "", category: "野菜" },
+    { canonical: "にんじん", aliases: [], parent: "", category: "野菜" },
+    { canonical: "じゃがいも", aliases: [], parent: "", category: "野菜" },
     { canonical: "キャベツ", aliases: [], parent: "", category: "野菜" },
     { canonical: "レタス", aliases: [], parent: "", category: "野菜" },
-    { canonical: "ねぎ", aliases: ["葱", "ネギ"], parent: "", category: "野菜" },
+    { canonical: "ねぎ", aliases: [], parent: "", category: "野菜" },
     { canonical: "三つ葉", aliases: [], parent: "", category: "野菜" },
     { canonical: "にんにく", aliases: [], parent: "", category: "野菜" },
-    { canonical: "しょうが", aliases: ["生姜"], parent: "", category: "野菜" },
+    { canonical: "しょうが", aliases: [], parent: "", category: "野菜" },
     { canonical: "豆腐", aliases: [], parent: "", category: "その他" },
     { canonical: "わかめ", aliases: [], parent: "", category: "その他" },
     { canonical: "塩昆布", aliases: [], parent: "", category: "その他" },
     { canonical: "カレールー", aliases: [], parent: "", category: "その他" },
-    { canonical: "お米", aliases: ["米", "ご飯"], parent: "", category: "主食" },
-    { canonical: "たまご", aliases: ["卵", "玉子"], parent: "", category: "乳製品・卵" },
-    { canonical: "味噌", aliases: ["みそ"], parent: "", category: "調味料" },
-    { canonical: "だし", aliases: ["出汁"], parent: "", category: "調味料" },
+    { canonical: "お米", aliases: [], parent: "", category: "主食" },
+    { canonical: "たまご", aliases: [], parent: "", category: "乳製品・卵" },
+    { canonical: "味噌", aliases: [], parent: "", category: "調味料" },
+    { canonical: "だし", aliases: [], parent: "", category: "調味料" },
     { canonical: "ごま油", aliases: [], parent: "", category: "調味料" },
     { canonical: "塩", aliases: [], parent: "", category: "調味料" },
     { canonical: "砂糖", aliases: [], parent: "", category: "調味料" },
-    { canonical: "しょうゆ", aliases: ["醤油"], parent: "", category: "調味料" },
+    { canonical: "しょうゆ", aliases: [], parent: "", category: "調味料" },
     { canonical: "みりん", aliases: [], parent: "", category: "調味料" },
   ];
   return {
@@ -1111,10 +1072,10 @@ const state = {
   isMock: true,
   data: { recipes: [], plans: [], aliases: [], pantry: [], settings: {} },
   // 保存されている食品マスタ項目（保存対象）。
-  // data.aliases は名前の取り合い等をそろえた実効の別名表。
+  // data.aliases は旧別名の取り合い等をそろえた実効表（照合用）。
   aliasRows: [],
-  aliasEditingCanonical: "", // 食品マスタタブで編集中の項目（主な名前）
-  aliasFormNames: [], // 食品マスタフォームでチップ表示中の名前（通常登録では先頭が主な名前、親子登録では子の名前）
+  aliasEditingCanonical: "", // 食品マスタタブで編集中の項目（食品名）
+  aliasFormNames: [], // 親子まとめて登録でチップ表示中の子の名前
   aliasFormMode: "single", // 'single'（1項目） | 'bulk'（親子まとめて）
   aliasOpenCategories: new Set(), // 開いているカテゴリ（初期は全部閉じ）
   aliasParentSuggestions: [], // 親入力で表示中の候補
@@ -1745,27 +1706,6 @@ async function apiSaveAliases(rows) {
   const res = await gasPostWithLockRetry("saveAliases", { aliases: userRows });
   applyAliasesLocal(userRows);
   return res;
-}
-
-// 食品マスタに無い名前をその場で登録する。カテゴリ・親は後から
-// 食品マスタタブで編集できる。既にある名前なら登録せず既存項目を返す。
-async function apiRegisterFoodMasterName(name) {
-  const result = await apiRegisterFoodMasterNames([name]);
-  return result.items[0] || null;
-}
-// 複数の名前を1回の保存で食品マスタへ登録する。
-// 既にある名前は重複登録せず、そのまま既存項目として返す。
-async function apiRegisterFoodMasterNames(names) {
-  const built = buildFoodMasterRowsWithNewNames(names, state.aliasRows);
-  if (!built.createdNames.length) return built;
-  assertEnvWritable();
-  await apiSaveAliases(built.rows);
-  return {
-    ...built,
-    items: built.names.map(
-      (name, idx) => findFoodMasterItem(name, state.aliasRows) || built.items[idx],
-    ),
-  };
 }
 
 /* ---------- 共通ヘルパー ---------- */
@@ -2732,122 +2672,11 @@ function updateIngredientSelectionState(input) {
   input.setAttribute("aria-invalid", unconfirmed ? "true" : "false");
   const row = input.closest(".ingredient-row");
   const status = row ? row.querySelector(".ingredient-selection-status") : null;
-  if (!status) {
-    updateUnconfirmedBulkRegisterButton();
-    return;
-  }
-  if (!unconfirmed) {
-    status.hidden = true;
-    status.innerHTML = "";
-    updateUnconfirmedBulkRegisterButton();
-    return;
-  }
-  status.hidden = false;
-  status.innerHTML = `<span>未確定：候補から選んでください。</span><button class="btn btn-small ingredient-register-food" type="button">「${esc(name)}」を食品マスタに登録して使う</button>`;
-  const button = status.querySelector(".ingredient-register-food");
-  if (button) {
-    button.addEventListener("pointerdown", (e) => e.stopPropagation());
-    button.addEventListener("click", async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      await registerFoodForInput(input, button);
-    });
-  }
-  updateUnconfirmedBulkRegisterButton();
-}
-async function registerFoodForInput(input, button) {
-  const name = input ? input.value.trim() : "";
-  if (!name) return null;
-  if (button) button.disabled = true;
-  try {
-    const item = await apiRegisterFoodMasterName(name);
-    setIngredientSelection(input, name, item ? item.canonical : name);
-    closeIngredientNameSuggestions();
-    if (input.id === "pantry-input") {
-      await addPantryItem();
-    } else {
-      showStatus(`「${name}」を食品マスタに登録しました`);
-      input.focus({ preventScroll: true });
-    }
-    return item;
-  } catch (err) {
-    alert("食品マスタへ登録できませんでした。" + friendlyErrorMessage(err));
-    return null;
-  } finally {
-    if (button && button.isConnected) button.disabled = false;
-  }
-}
-
-let bulkRegisteringUnconfirmed = false;
-function unconfirmedFormIngredientEntries() {
-  if (typeof document === "undefined") return [];
-  return formIngredientEntries().filter((entry) => entry.name && !entry.confirmed);
-}
-function uniqueIngredientNames(entries) {
-  const seen = new Set();
-  const names = [];
-  (entries || []).forEach((entry) => {
-    const name = String(entry.name || "").trim();
-    const key = normalizeName(name);
-    if (!name || !key || seen.has(key)) return;
-    seen.add(key);
-    names.push(name);
-  });
-  return names;
-}
-// 未確定の材料が複数あるときだけ、一括登録ボタンを出す。
-function updateUnconfirmedBulkRegisterButton() {
-  if (typeof document === "undefined") return;
-  const wrap = $("f-unconfirmed-bulk");
-  const button = $("f-register-unconfirmed");
-  const message = $("f-unconfirmed-bulk-msg");
-  if (!wrap || !button || !message) return;
-  const entries = unconfirmedFormIngredientEntries();
-  const names = uniqueIngredientNames(entries);
-  wrap.hidden = entries.length < 2;
-  message.textContent =
-    entries.length >= 2 ? `未確定の材料が${entries.length}行あります。` : "";
-  button.disabled = bulkRegisteringUnconfirmed;
-  button.textContent = bulkRegisteringUnconfirmed
-    ? "食品マスタに登録中…"
-    : `未確定の材料をすべて食品マスタに登録（${names.length}件）`;
-}
-async function registerAllUnconfirmedIngredients() {
-  if (bulkRegisteringUnconfirmed) return;
-  const entries = unconfirmedFormIngredientEntries();
-  if (entries.length < 2) {
-    updateUnconfirmedBulkRegisterButton();
-    return;
-  }
-  const names = uniqueIngredientNames(entries);
-  bulkRegisteringUnconfirmed = true;
-  updateUnconfirmedBulkRegisterButton();
-  showBusy("食品マスタに登録中…");
-  try {
-    const result = await apiRegisterFoodMasterNames(names);
-    const itemByKey = new Map(
-      result.names.map((name, idx) => [normalizeName(name), result.items[idx]]),
-    );
-    entries.forEach((entry) => {
-      if (!entry.input || entry.input.value.trim() !== entry.name) return;
-      const item =
-        itemByKey.get(normalizeName(entry.name)) ||
-        findFoodMasterItem(entry.name, state.data.aliases);
-      if (item) setIngredientSelection(entry.input, entry.name, item.canonical);
-    });
-    closeIngredientNameSuggestions();
-    showStatus(
-      result.createdNames.length
-        ? `${result.createdNames.length}件を食品マスタに登録しました`
-        : "未確定の材料をすべて確定しました",
-    );
-  } catch (err) {
-    alert("食品マスタへ登録できませんでした。" + friendlyErrorMessage(err));
-  } finally {
-    bulkRegisteringUnconfirmed = false;
-    hideBusy();
-    updateUnconfirmedBulkRegisterButton();
-  }
+  if (!status) return;
+  status.hidden = !unconfirmed;
+  status.textContent = unconfirmed
+    ? "未確定：候補から選んでください。無い場合は先に食品マスタで登録してください。"
+    : "";
 }
 
 function refreshSubForOptions(keepValues) {
@@ -2921,7 +2750,6 @@ function addIngredientRow(kind, item, subForIndex, options = {}) {
       withFormScrollPreserved(() => {
         row.remove();
         refreshSubForOptions();
-        updateUnconfirmedBulkRegisterButton();
       });
     });
     if (kind === "main") {
@@ -3006,15 +2834,10 @@ function setIngredientNameActiveIndex(index) {
     `ingredient-name-option-${ingredientNameActiveIndex}`,
   );
 }
-async function selectIngredientNameSuggestion(index, deferClose = false) {
+function selectIngredientNameSuggestion(index, deferClose = false) {
   const input = ingredientNameActiveInput;
   const candidate = ingredientNameSuggestionItems[index];
   if (!input || !candidate) return;
-  if (candidate.type === "create") {
-    closeIngredientNameSuggestions();
-    await registerFoodForInput(input);
-    return;
-  }
   input.value = candidate.name;
   setIngredientSelection(input, candidate.name, candidate.canonical);
   ingredientNameSelecting = true;
@@ -3060,37 +2883,25 @@ function renderIngredientNameSuggestions(input, force = false) {
     input.value,
     state.data.aliases,
   );
-  const createCandidate = foodMasterCreateCandidate(
-    input.value,
-    state.data.aliases,
-  );
-  if (createCandidate) ingredientNameSuggestionItems.push(createCandidate);
   if (ingredientNameActiveIndex >= ingredientNameSuggestionItems.length)
     ingredientNameActiveIndex = -1;
   if (!ingredientNameSuggestionItems.length) {
-    box.hidden = true;
-    box.innerHTML = "";
-    input.setAttribute("aria-expanded", "false");
+    const hasQuery = !!input.value.trim();
+    box.hidden = !hasQuery;
+    box.innerHTML = hasQuery
+      ? '<div class="ingredient-name-option ingredient-name-option-empty" role="option" aria-selected="false" aria-disabled="true"><span class="ingredient-name-option-main"><span class="ingredient-name-option-name">食品マスタにありません</span></span><span class="ingredient-name-option-meta">先に食品マスタで登録してください</span></div>'
+      : "";
+    input.setAttribute("aria-expanded", hasQuery ? "true" : "false");
     input.removeAttribute("aria-activedescendant");
     return;
   }
   box.innerHTML = ingredientNameSuggestionItems
     .map((candidate, idx) => {
-      if (candidate.type === "create") {
-        return `<button type="button" class="ingredient-name-option ingredient-name-option-create${idx === ingredientNameActiveIndex ? " is-active" : ""}" id="ingredient-name-option-${idx}" role="option" aria-selected="${idx === ingredientNameActiveIndex}" data-ingredient-name-option="${idx}">
-        <span class="ingredient-name-option-main">
-          <span class="ingredient-name-option-name">「${esc(candidate.name)}」を食品マスタに登録して使う</span>
-          <span class="ingredient-name-option-category">新規登録</span>
-        </span>
-        <span class="ingredient-name-option-meta">カテゴリ・親は後から食品マスタで編集できます</span>
-      </button>`;
-      }
       const meta = [];
-      if (candidate.category) meta.push(candidate.category);
       if (candidate.parent) meta.push(`親：${candidate.parent}`);
       return `<button type="button" class="ingredient-name-option${idx === ingredientNameActiveIndex ? " is-active" : ""}" id="ingredient-name-option-${idx}" role="option" aria-selected="${idx === ingredientNameActiveIndex}" data-ingredient-name-option="${idx}">
         <span class="ingredient-name-option-main">
-          <span class="ingredient-name-option-name">${esc((candidate.names || [candidate.name]).join("＝"))}</span>
+          <span class="ingredient-name-option-name">${esc(candidate.canonical || candidate.name)}</span>
           <span class="ingredient-name-option-category">${esc(candidate.category || "未分類")}</span>
         </span>
         ${meta.length ? `<span class="ingredient-name-option-meta">${esc(meta.join("・"))}</span>` : ""}
@@ -3181,20 +2992,17 @@ function bindIngredientNameSuggestions() {
         input.value.trim() &&
         !isIngredientSelectionConfirmed(input)
       ) {
-        // 未確定のままEnterで保存・追加しない。候補（新規登録含む）を出す。
+        // 未確定のままEnterで保存・追加しない。候補を出す。
         // 常備食品で完全一致の候補がある場合だけ、それを選んで追加へ進める。
         e.preventDefault();
         e.stopPropagation();
         renderIngredientNameSuggestions(input, true);
         const exactIndex = ingredientNameSuggestionItems.findIndex(
-          (candidate) =>
-            candidate.type === "existing" &&
-            normalizeName(candidate.name) === normalizeName(input.value),
+          (candidate) => candidate.exactMatch,
         );
         if (input.id === "pantry-input" && exactIndex >= 0) {
-          selectIngredientNameSuggestion(exactIndex).then(() => {
-            if (isIngredientSelectionConfirmed(input)) addPantryItem();
-          });
+          selectIngredientNameSuggestion(exactIndex);
+          if (isIngredientSelectionConfirmed(input)) addPantryItem();
         }
       } else if (e.key === "Escape" && open) {
         e.preventDefault();
@@ -3312,7 +3120,6 @@ function openForm(recipe) {
           : "",
       ),
   );
-  updateUnconfirmedBulkRegisterButton();
   $("form-modal").hidden = false;
   resetModalScroll("form");
 }
@@ -4852,7 +4659,7 @@ async function addPantryItem() {
   ) {
     setInlineMessage(
       "pantry-msg",
-      `「${name}」は未確定です。食品マスタの候補から選ぶか、「食品マスタに登録して使う」を押してください。`,
+      `「${name}」は食品マスタにありません。先に食品マスタで登録してください。`,
       "error",
     );
     updateIngredientSelectionState(input);
@@ -5048,11 +4855,15 @@ function renderAliasParentSuggestions(force = false) {
     aliasParentCloseTimer = null;
   }
   box.classList.remove("is-closing");
+  const formNames =
+    state.aliasFormMode === "bulk"
+      ? state.aliasFormNames
+      : [$("alias-name-input").value.trim()].filter(Boolean);
   const candidates = aliasParentCandidates(
     input.value,
     state.data.aliases,
     state.aliasEditingCanonical,
-    state.aliasFormNames,
+    formNames,
   );
   state.aliasParentSuggestions = candidates;
   if (
@@ -5071,7 +4882,7 @@ function renderAliasParentSuggestions(force = false) {
     .map((candidate, idx) => {
       const meta = [];
       if (candidate.parent) meta.push(`現在の親：${candidate.parent}`);
-      const names = (candidate.names || [candidate.canonical]).join("＝");
+      const names = candidate.canonical;
       return `<button type="button" class="alias-parent-option${idx === state.aliasParentActiveIndex ? " is-active" : ""}" id="alias-parent-option-${idx}" role="option" aria-selected="${idx === state.aliasParentActiveIndex}" data-alias-parent-option="${idx}">
         <span class="alias-parent-option-main">
           <span class="alias-parent-option-name">${esc(names)}</span>
@@ -5161,8 +4972,8 @@ function bindAliasParentInput() {
       closeAliasParentSuggestions();
   });
 }
-// 親子まとめて登録の子の候補リスト。既存項目は同じ意味の名前を全部並べ、
-// 選ぶとその項目全体を取り込む子としてチップに追加する。
+// 親子まとめて登録の子の候補リスト。既存項目は食品名1つだけを表示し、
+// 選ぶとその項目を子としてチップに追加する。
 // 候補に無い未登録名は、通常の追加（ボタン／Enter）でそのまま入れられる。
 let aliasChildCloseTimer = null;
 function closeAliasChildSuggestions() {
@@ -5280,9 +5091,9 @@ function renderAliasChildSuggestions(force = false) {
   }
   box.innerHTML = candidates
     .map((candidate, idx) => {
-      const meta = ["既存項目を取り込みます"];
+      const meta = ["登録済みの食品です"];
       if (candidate.parent) meta.push(`現在の親：${candidate.parent}`);
-      const names = (candidate.names || [candidate.canonical]).join("＝");
+      const names = candidate.canonical;
       return `<button type="button" class="alias-child-option${idx === state.aliasChildActiveIndex ? " is-active" : ""}" id="alias-child-option-${idx}" role="option" aria-selected="${idx === state.aliasChildActiveIndex}" data-alias-child-option="${idx}">
         <span class="alias-child-option-main">
           <span class="alias-child-option-name">${esc(names)}</span>
@@ -5412,9 +5223,8 @@ function renderAliases() {
       const open = query || state.aliasOpenCategories.has(category);
       const entries = aliasTreeEntries(groupRows)
         .map(({ row, depth }) => {
-          const names = aliasRowNames(row).join("＝");
           return `<div class="alias-row" style="margin-left:${Math.min(depth, 6) * 1.2}rem">
-            <span class="alias-names">${esc(names)}</span>
+            <span class="alias-names">${esc(row.canonical)}</span>
             <span class="alias-actions">
               <button type="button" class="btn btn-small" data-alias-edit="${esc(row.canonical)}">編集</button>
               <button type="button" class="btn btn-small btn-danger" data-alias-delete="${esc(row.canonical)}">削除</button>
@@ -5442,8 +5252,8 @@ function renderAliases() {
     el.addEventListener("click", () => deleteAlias(el.dataset.aliasDelete));
   });
 }
-// 名前入力はチップ式。1つ入力して追加するとチップとして並び、×で消せる。
-// 通常登録では同じ意味の名前、親子まとめて登録では子の名前として使う。
+// 親子まとめて登録の子の名前はチップ式。1つ入力して追加すると
+// チップとして並び、×で消せる。通常登録の食品名は1つだけ入力する。
 function renderAliasNameChips() {
   const box = $("alias-name-chips");
   if (!box) return;
@@ -5472,14 +5282,12 @@ function renderAliasNameChips() {
   });
 }
 function addAliasNameChipsFromInput() {
+  if (state.aliasFormMode !== "bulk") return false;
   const input = $("alias-name-input");
   // カンマ区切りで貼り付けた場合もまとめてチップにする。
   // 親子まとめて登録では、候補に無い未登録名もそのまま追加できる。
   const names = parseAliasNames(input.value);
-  const effective =
-    state.aliasFormMode === "bulk"
-      ? prepareAliasRows(state.data.aliases || [])
-      : [];
+  const effective = prepareAliasRows(state.data.aliases || []);
   names.forEach((name) => {
     const key = normalizeName(name);
     if (
@@ -5488,26 +5296,25 @@ function addAliasNameChipsFromInput() {
       )
     )
       return;
-    if (state.aliasFormMode === "bulk") {
-      // 豚バラ／豚バラ肉のように同じ既存項目の名前が重なったら1件だけにする
-      const existing = effective.find((row) =>
-        aliasRowNames(row).some(
-          (rowName) => normalizeName(rowName) === key,
+    const existing = effective.find((row) =>
+      aliasRowNames(row).some(
+        (rowName) => normalizeName(rowName) === key,
+      ),
+    );
+    if (existing) {
+      const existingKeys = new Set(
+        aliasRowNames(existing).map((rowName) =>
+          normalizeName(rowName),
         ),
       );
-      if (existing) {
-        const existingKeys = new Set(
-          aliasRowNames(existing).map((rowName) =>
-            normalizeName(rowName),
-          ),
-        );
-        if (
-          state.aliasFormNames.some((added) =>
-            existingKeys.has(normalizeName(added)),
-          )
+      if (
+        state.aliasFormNames.some((added) =>
+          existingKeys.has(normalizeName(added)),
         )
-          return;
-      }
+      )
+        return;
+      state.aliasFormNames.push(existing.canonical);
+      return;
     }
     state.aliasFormNames.push(name);
   });
@@ -5534,18 +5341,20 @@ function updateAliasFormModeUI() {
     bulkBtn.title = editing ? "編集中は切り替えできません" : "";
   }
   $("alias-mode-help").textContent = bulk
-    ? "親1つに、子をそれぞれ別の項目として登録します。登録済みの子は、別名を残したまま親を設定して取り込みます。"
-    : "同じ意味の名前を1項目にまとめます。親は任意です。";
+    ? "親1つに、子をそれぞれ別の食品として登録します。登録済みの子は親を設定して取り込みます。"
+    : "食品名は1つだけ登録します。親は任意です。";
   $("alias-name-label").textContent = bulk
-    ? "子の名前（それぞれ別の項目）"
-    : "名前（同じ意味の名前）";
+    ? "子の名前（それぞれ別の食品）"
+    : "食品名";
   $("alias-name-input").placeholder = bulk
     ? "子の名前を入力"
-    : "名前を入力";
+    : "食品名を入力";
   $("alias-name-input").setAttribute(
     "aria-label",
-    bulk ? "子の名前を追加" : "名前を追加",
+    bulk ? "子の名前を追加" : "食品名",
   );
+  $("alias-name-chips").hidden = !bulk;
+  $("alias-name-add").hidden = !bulk;
   $("alias-parent-label").textContent = bulk ? "親の名前" : "親";
   $("alias-parent").placeholder = bulk ? "親の名前を入力" : "なし";
   $("alias-category-label").textContent = bulk
@@ -5560,19 +5369,54 @@ function updateAliasFormModeUI() {
 }
 function setAliasFormMode(mode) {
   if (state.aliasEditingCanonical && mode === "bulk") return;
-  state.aliasFormMode = mode === "bulk" ? "bulk" : "single";
+  const nextMode = mode === "bulk" ? "bulk" : "single";
+  if (nextMode === state.aliasFormMode) {
+    updateAliasFormModeUI();
+    return;
+  }
+  const nameInput = $("alias-name-input");
+  if (nextMode === "bulk") {
+    const singleName = nameInput.value.trim();
+    if (
+      singleName &&
+      !state.aliasFormNames.some(
+        (name) => normalizeName(name) === normalizeName(singleName),
+      )
+    )
+      state.aliasFormNames.push(singleName);
+    nameInput.value = "";
+  } else {
+    const childNames = [...state.aliasFormNames];
+    const pendingName = nameInput.value.trim();
+    if (
+      pendingName &&
+      !childNames.some(
+        (name) => normalizeName(name) === normalizeName(pendingName),
+      )
+    )
+      childNames.push(pendingName);
+    if (childNames.length > 1) {
+      setInlineMessage(
+        "alias-msg",
+        "子が複数あるため、1項目を登録へ切り替えられません。不要な子を消してください。",
+        "error",
+      );
+      return;
+    }
+    state.aliasFormNames = [];
+    nameInput.value = childNames[0] || "";
+  }
+  state.aliasFormMode = nextMode;
   closeAliasParentSuggestions();
   closeAliasChildSuggestions();
+  renderAliasNameChips();
   updateAliasFormModeUI();
-  // 入力済みの名前・親はそのまま引き継ぐ。
-  // 例: 通常登録で入れた豚こま／豚ロース／豚バラ＋親「豚肉」を、
-  // そのまま親子まとめて登録へ切り替えられる。
   if (state.aliasFormMode === "bulk" && !$("alias-parent").value.trim())
     $("alias-parent").focus();
   else $("alias-name-input").focus();
 }
 function showAliasDuplicateMessage(result) {
-  const names = (result.duplicateNames || []).join("＝");
+  const names = result.duplicateCanonical || "";
   const msg = setInlineMessage(
     "alias-msg",
     `<span class="notice-text">「${esc(result.duplicateName)}」は${names ? `「${esc(names)}」として` : ""}登録済みです。
@@ -5660,9 +5504,9 @@ function startEditAlias(canonical) {
   if (!row) return;
   state.aliasFormMode = "single";
   state.aliasEditingCanonical = row.canonical;
-  state.aliasFormNames = aliasRowNames(row);
+  state.aliasFormNames = [];
   renderAliasNameChips();
-  $("alias-name-input").value = "";
+  $("alias-name-input").value = row.canonical;
   // カテゴリはプルダウン。「未分類」は空の値で表す
   $("alias-category").value =
     row.category && row.category !== "未分類" ? row.category : "";
@@ -5675,13 +5519,13 @@ function startEditAlias(canonical) {
 }
 async function submitAliasForm(e) {
   e.preventDefault();
-  // 入力欄に残っている名前も取りこぼさないよう、先にチップへ入れる
-  addAliasNameChipsFromInput();
   if (state.aliasFormMode === "bulk" && !state.aliasEditingCanonical) {
+    // 入力欄に残っている子の名前も取りこぼさないよう、先にチップへ入れる
+    addAliasNameChipsFromInput();
     await submitAliasFamilyForm();
     return;
   }
-  const names = [...state.aliasFormNames];
+  const names = [$("alias-name-input").value.trim()].filter(Boolean);
   const result = validateAliasInput(
     names,
     $("alias-parent").value,
@@ -5690,7 +5534,9 @@ async function submitAliasForm(e) {
     state.data.aliases,
   );
   if (result.error) {
-    setInlineMessage("alias-msg", result.error, "error");
+    if (result.duplicateCanonical && !state.aliasEditingCanonical)
+      showAliasDuplicateMessage(result);
+    else setInlineMessage("alias-msg", result.error, "error");
     return;
   }
   if (
@@ -5734,7 +5580,7 @@ async function submitAliasForm(e) {
     rows = rows.map((row) => {
       if (normalizeName(row.canonical) === normalizeName(editing))
         return result.row;
-      // 主な名前が変わったら、子項目の親も追随させる
+      // 食品名が変わったら、子項目の親も追随させる
       if (normalizeName(row.parent || "") === normalizeName(editing))
         return { ...row, parent: result.row.canonical };
       return row;
@@ -5980,12 +5826,16 @@ function init() {
       closeAliasChildSuggestions();
     } else if (e.key === "Tab") {
       closeAliasChildSuggestions();
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && state.aliasFormMode === "bulk") {
       // 候補を選んでいなければ、未登録名も含め入力した名前をそのまま追加する
       e.preventDefault();
       addAliasNameChipsFromInput();
+    } else if (e.key === "Enter" && state.aliasFormMode === "single") {
+      e.preventDefault();
+      $("alias-form").requestSubmit();
     } else if (
       e.key === "Backspace" &&
+      state.aliasFormMode === "bulk" &&
       !e.target.value &&
       state.aliasFormNames.length
     ) {
@@ -6020,9 +5870,6 @@ function init() {
       calQuery.addListener(onCalWidthChange);
   }
 
-  $("f-register-unconfirmed").addEventListener("click", () => {
-    registerAllUnconfirmedIngredients();
-  });
   document.querySelectorAll("[data-add-row]").forEach((el) => {
     el.addEventListener("click", () => {
       // 追加ボタンにフォーカスが残ると、行が増えてボタンが下へ動いた分
@@ -6307,9 +6154,6 @@ if (typeof module !== "undefined" && module.exports) {
     foodMasterCandidates,
     findFoodMasterItem,
     isFoodMasterName,
-    foodMasterCreateCandidate,
-    buildFoodMasterRowsWithNew,
-    buildFoodMasterRowsWithNewNames,
     validateIngredientSelections,
     ingredientNoteHtml,
     isSamePantryItem,

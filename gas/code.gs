@@ -60,8 +60,8 @@ var SHEETS = {
     "sort",
     "note",
   ],
-  // aliases: canonical=主な名前, aliases=同列の別名（カンマ区切り）,
-  // parent=親項目の主な名前, category=カテゴリ。
+  // aliases: canonical=食品名（1食品に1つ）, aliases=旧データの別名（互換用）,
+  // parent=親項目の食品名, category=カテゴリ。
   // parent / category は既存シートのデータがずれないよう末尾に追加する。
   // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
   aliases: ["canonical", "aliases", "parent", "category"],
@@ -157,17 +157,17 @@ function setupSampleData() {
   if (aliasesSheet.getLastRow() < 2) {
     saveAliases_({
       aliases: [
-        { canonical: "鶏もも肉", aliases: ["鶏モモ肉", "とりもも肉"], category: "肉" },
-        { canonical: "鶏むね肉", aliases: ["鶏ムネ肉", "とりむね肉"], category: "肉" },
-        { canonical: "玉ねぎ", aliases: ["玉葱", "オニオン"], category: "野菜" },
+        { canonical: "鶏もも肉", aliases: [], category: "肉" },
+        { canonical: "鶏むね肉", aliases: [], category: "肉" },
+        { canonical: "玉ねぎ", aliases: [], category: "野菜" },
         { canonical: "カレールー", aliases: [], category: "その他" },
-        { canonical: "お米", aliases: ["米", "ご飯"], category: "主食" },
+        { canonical: "お米", aliases: [], category: "主食" },
         { canonical: "にんにく", aliases: [], category: "野菜" },
         { canonical: "塩", aliases: [], category: "調味料" },
         { canonical: "砂糖", aliases: [], category: "調味料" },
-        { canonical: "しょうゆ", aliases: ["醤油"], category: "調味料" },
+        { canonical: "しょうゆ", aliases: [], category: "調味料" },
         { canonical: "みりん", aliases: [], category: "調味料" },
-        { canonical: "たまご", aliases: ["卵", "玉子"], category: "乳製品・卵" },
+        { canonical: "たまご", aliases: [], category: "乳製品・卵" },
       ],
     });
   }
@@ -709,7 +709,7 @@ function saveAliases_(payload) {
     var canonical = String((row && row.canonical) || "").trim();
     if (!canonical) return;
     if (seen[canonical])
-      throw new Error("主な名前が重複しています: " + canonical);
+      throw new Error("食品名が重複しています: " + canonical);
     seen[canonical] = true;
     var aliases = Array.isArray(row.aliases)
       ? row.aliases
@@ -729,7 +729,7 @@ function saveAliases_(payload) {
       String(row.category || "").trim(),
     ]);
   });
-  // 親の循環を防ぐ（主な名前の完全一致でたどる）
+  // 親の循環を防ぐ（食品名の完全一致でたどる）
   var parentByCanonical = {};
   rows.forEach(function (row) {
     parentByCanonical[row[0]] = row[2];
