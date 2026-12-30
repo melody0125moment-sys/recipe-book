@@ -270,6 +270,35 @@ legend {
   color: inherit;
   opacity: 0.7;
 }
+.chip .chip-warn {
+  margin-left: 0.35rem;
+  color: inherit;
+  opacity: 0.45;
+}
+.chip .chip-warn:hover,
+.chip .chip-warn:focus-visible {
+  opacity: 0.9;
+}
+.chip.is-low {
+  background: #fff3cd;
+  border-color: #e6c65c;
+}
+.chip.is-low .chip-warn {
+  color: #b8860b;
+  opacity: 1;
+}
+.pantry-low-label {
+  margin-left: 0.35rem;
+  font-size: 0.78em;
+  font-weight: 700;
+  color: #8a6d00;
+}
+.pantry-low-box {
+  margin-top: 0.6rem;
+}
+.pantry-low-box .btn-row {
+  margin-top: 0.4rem;
+}
 
 .recipe-grid {
   display: grid;
@@ -381,6 +410,16 @@ legend {
 .pantry-input-row {
   display: flex;
   gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.pantry-input-row input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.pantry-match {
+  opacity: 0.65;
+  font-size: 0.85em;
+  margin-left: 0.35rem;
 }
 .pantry-result {
   background: var(--surface);
@@ -645,6 +684,65 @@ legend {
 .ingredient-list .amount {
   color: var(--muted);
   white-space: nowrap;
+}
+/* 詳細の材料リストで、常備材料に一致する材料に付く小さなバッジ */
+.pantry-badge {
+  display: inline-block;
+  vertical-align: 0.12em;
+  margin-left: 0.4rem;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  background: #e2ecda;
+  color: #3f5a33;
+  border-radius: 999px;
+  padding: 0.02rem 0.45rem;
+  white-space: nowrap;
+}
+/* 代替（サブ材料）があるメイン材料の「代替可」ボタンと展開表示 */
+.ingredient-list li.ingredient-item {
+  display: block;
+}
+.ingredient-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.sub-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  vertical-align: 0.12em;
+  margin-left: 0.4rem;
+  font: inherit;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  background: #f6ecdd;
+  color: #7a5a2e;
+  border: 1px solid #e3d2b4;
+  border-radius: 999px;
+  padding: 0.02rem 0.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sub-toggle i {
+  font-size: 0.55rem;
+  transition: transform 0.15s ease;
+}
+.sub-toggle[aria-expanded="true"] i {
+  transform: rotate(180deg);
+}
+.sub-alternatives {
+  padding: 0.25rem 0 0.1rem 1rem;
+  font-size: 0.92em;
+  color: var(--muted);
+}
+.sub-alternatives .pantry-badge {
+  margin-left: 0.25rem;
+}
+.sub-orphan-title {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
 }
 .plan-form {
   display: grid;

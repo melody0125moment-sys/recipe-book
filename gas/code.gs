@@ -48,7 +48,18 @@ var SHEETS = {
     // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
     "meal",
   ],
-  pantry: ["name", "createdAt"],
+  pantry: [
+    "name",
+    "createdAt",
+    // matchName（照合名）は既存シートのデータがずれないよう末尾に追加する。
+    // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
+    // 旧データ（matchNameなし）はアプリ側で名前から自動導出して扱う。
+    "matchName",
+    // low（なくなりそう、TRUEで有効）も末尾追加。旧データは空＝十分として扱う。
+    "low",
+  ],
+  // アプリ共通の設定（key/value）。例: pantryFolderId / pantryFolderName
+  settings: ["key", "value"],
 };
 
 // 別名表の初期データ（アプリ側 SEED_ALIASES と同じ内容）
@@ -173,7 +184,7 @@ function setupSampleData() {
   var pantrySheet = sheet_("pantry");
   if (pantrySheet.getLastRow() < 2) {
     ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].forEach(function (name) {
-      pantrySheet.appendRow([name, today]);
+      pantrySheet.appendRow([name, today, name, ""]);
     });
   }
   return "サンプル投入完了";
@@ -230,6 +241,18 @@ function doPost(e) {
         return json_(
           withLock_(function () {
             return deletePantry_(payload);
+          }),
+        );
+      case "saveSettings":
+        return json_(
+          withLock_(function () {
+            return saveSettings_(payload);
+          }),
+        );
+      case "sendPantryLow":
+        return json_(
+          withLock_(function () {
+            return sendPantryLow_(payload);
           }),
         );
       case "fetchMeta":
@@ -373,7 +396,9 @@ function listAll_() {
     .map(function (row) {
       return {
         name: String(row.name || ""),
+        matchName: String(row.matchName || ""),
         createdAt: dateStr_(row.createdAt),
+        low: parseLow_(row.low),
       };
     })
     .filter(function (row) {
@@ -401,6 +426,7 @@ function listAll_() {
     plans: plans,
     aliases: aliases,
     pantry: pantry,
+    settings: readSettings_(),
   };
 }
 
@@ -470,23 +496,119 @@ function deletePlan_(payload) {
 }
 
 /* ---------- 常備材料 ---------- */
+// low列の値を真偽値にそろえる（TRUE / true / 1 / "low" を有効とする）
+function parseLow_(value) {
+  return (
+    value === true ||
+    value === 1 ||
+    value === "TRUE" ||
+    value === "true" ||
+    value === "low"
+  );
+}
+// 既存シートに新しい見出し列が無い場合に備え、見出し行だけを最新にそろえる
+// （既存データは消えない・ずれない。新しい列は末尾に追加される）
+function ensureHeaders_(name) {
+  var sheet = sheet_(name);
+  var headers = SHEETS[name];
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  return sheet;
+}
+
 function savePantry_(payload) {
   var name = String(payload.name || "").trim();
   if (!name) throw new Error("材料名がありません");
-  var exists = readRows_("pantry").some(function (row) {
-    return String(row.name || "").trim() === name;
-  });
-  if (!exists) {
-    var today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
-    sheet_("pantry").appendRow([name, today]);
+  var matchName = String(payload.matchName || "").trim();
+  var hasLow = payload.low !== undefined && payload.low !== null;
+  var sheet = ensureHeaders_("pantry");
+  var values = sheet.getDataRange().getValues();
+  var headers = values.length ? values[0].map(String) : SHEETS.pantry;
+  var matchCol = headers.indexOf("matchName");
+  var lowCol = headers.indexOf("low");
+  // 重複は「名前＋照合名」の組み合わせで判定する
+  // （パスタ（1.6mm）とパスタ（1.8mm）は照合名が同じでも両方登録できる）。
+  // 旧データ（matchNameなし）は、同じ名前なら同じ行として扱う。
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0] || "").trim() !== name) continue;
+    var rowMatch =
+      matchCol >= 0 ? String(values[i][matchCol] || "").trim() : "";
+    if (rowMatch && matchName && rowMatch !== matchName) continue;
+    // 既存行: 照合名が空なら補い、lowが指定されていれば更新する
+    if (matchName && matchCol >= 0 && !rowMatch) {
+      sheet.getRange(i + 1, matchCol + 1).setValue(matchName);
+    }
+    if (hasLow && lowCol >= 0) {
+      sheet.getRange(i + 1, lowCol + 1).setValue(payload.low ? "TRUE" : "");
+    }
+    return {
+      ok: true,
+      name: name,
+      matchName: matchName || rowMatch,
+      low: hasLow
+        ? !!payload.low
+        : parseLow_(lowCol >= 0 ? values[i][lowCol] : ""),
+      duplicate: true,
+    };
   }
-  return { ok: true, name: name, duplicate: exists };
+  var today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+  sheet.appendRow([name, today, matchName, hasLow && payload.low ? "TRUE" : ""]);
+  return {
+    ok: true,
+    name: name,
+    matchName: matchName,
+    low: hasLow ? !!payload.low : false,
+    duplicate: false,
+  };
 }
 function deletePantry_(payload) {
   var name = String(payload.name || "").trim();
   if (!name) throw new Error("材料名がありません");
-  deleteRowsWhere_("pantry", 0, name);
+  var matchName = String(payload.matchName || "").trim();
+  var sheet = sheet_("pantry");
+  var values = sheet.getDataRange().getValues();
+  var headers = values.length ? values[0].map(String) : [];
+  var matchCol = headers.indexOf("matchName");
+  for (var i = values.length - 1; i >= 1; i--) {
+    if (String(values[i][0]).trim() !== name) continue;
+    var rowMatch =
+      matchCol >= 0 ? String(values[i][matchCol] || "").trim() : "";
+    // 照合名が指定されていれば組み合わせで消す。旧データ（matchNameなし）は
+    // 名前が一致すれば消す（照合名はアプリ側で名前から導出されているため）。
+    if (!matchName || !rowMatch || rowMatch === matchName) sheet.deleteRow(i + 1);
+  }
   return { ok: true };
+}
+
+/* ---------- アプリ共通の設定（settingsシート key/value） ---------- */
+function readSettings_() {
+  var settings = {};
+  readRows_("settings").forEach(function (row) {
+    var key = String(row.key || "").trim();
+    if (key) settings[key] = String(row.value == null ? "" : row.value);
+  });
+  return settings;
+}
+function saveSettings_(payload) {
+  var incoming = payload.settings || {};
+  var sheet = ensureHeaders_("settings");
+  var values = sheet.getDataRange().getValues();
+  Object.keys(incoming).forEach(function (key) {
+    var value = String(incoming[key] == null ? "" : incoming[key]);
+    var found = false;
+    for (var i = 1; i < values.length; i++) {
+      if (String(values[i][0] || "").trim() === key) {
+        sheet.getRange(i + 1, 2).setValue(value);
+        values[i][1] = value;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      sheet.appendRow([key, value]);
+      values.push([key, value]);
+    }
+  });
+  return { ok: true, settings: readSettings_() };
 }
 
 /* ---------- レシピURLからタイトル・写真を取得 ---------- */
@@ -594,8 +716,48 @@ function shoppingFolders_() {
   return { ok: true, folders: folders };
 }
 
+// 送信アイテム名の先頭に付ける区分（フロントの shoppingKindPrefix と同じ表記）
+function shoppingKindPrefix_(kind, subForName) {
+  if (kind === "sub")
+    return subForName ? "【代替：" + subForName + "】" : "【代替】";
+  if (kind === "plus") return "【＋α】";
+  return "【必須】";
+}
+function shoppingItemName_(item) {
+  // kind と name が渡っていれば区分付きで組み立て直す。
+  // 旧形式（itemNameのみ）の場合はそのまま使う。
+  if (item.kind && item.name) {
+    var prefix = shoppingKindPrefix_(item.kind, item.subForName || "");
+    return item.amount
+      ? prefix + item.name + " " + item.amount
+      : prefix + item.name;
+  }
+  return String(item.itemName || "");
+}
+function shoppingItemMemo_(item) {
+  if (item.memo) return String(item.memo);
+  if (item.kind === "sub")
+    return item.subForName ? item.subForName + "の代替" : "サブ材料";
+  if (item.kind === "plus") return "＋α材料";
+  if (item.kind === "main") return "必須材料";
+  return "";
+}
+
 function sendToShopping_(payload) {
-  var items = payload.items || [];
+  // 必須→代替→＋αの順に揃える（同区分内は元の順序を保つ）
+  var kindOrder = { main: 0, sub: 1, plus: 2 };
+  var items = (payload.items || [])
+    .map(function (item, i) {
+      return { item: item, i: i };
+    })
+    .sort(function (a, b) {
+      var oa = kindOrder[a.item.kind];
+      var ob = kindOrder[b.item.kind];
+      return (oa == null ? 0 : oa) - (ob == null ? 0 : ob) || a.i - b.i;
+    })
+    .map(function (x) {
+      return x.item;
+    });
   if (!payload.folderId) throw new Error("送り先フォルダが選ばれていません");
   if (!items.length) throw new Error("送る材料がありません");
   var title = String(payload.title || "レシピ").trim();
@@ -638,13 +800,104 @@ function sendToShopping_(payload) {
   items.forEach(function (item) {
     shoppingPost_("saveShoppingItem", {
       memoId: memoId,
-      itemName: String(item.itemName || ""),
+      itemName: shoppingItemName_(item),
       priority: "中",
       buyPlace: "",
       dueDate: "",
       productUrl: "",
-      memo: String(item.memo || ""),
+      memo: shoppingItemMemo_(item),
     });
   });
   return { ok: true, memoId: memoId, itemCount: items.length };
+}
+
+/* ---------- 常備材料「なくなりそう」の補充送信 ---------- */
+// 補充先フォルダの中の「常備材料」メモへ、表示名そのままのアイテムを追加する。
+// メモが無ければ作り、同じアイテムが既にあれば重複追加しない。
+// 「十分」に戻したときにメモ側のアイテムを消す処理は無い（買い物メモ側でチェックする運用）。
+function sendPantryLow_(payload) {
+  var name = String(payload.name || "").trim();
+  if (!name) throw new Error("材料名がありません");
+  var settings = readSettings_();
+  var folderId = String(payload.folderId || settings.pantryFolderId || "");
+  var folderName = String(payload.folderName || settings.pantryFolderName || "");
+  if (!folderId)
+    throw new Error(
+      "常備材料の補充先フォルダが未設定です。設定画面で選んでください",
+    );
+  var title = "常備材料";
+
+  // 開発環境では実送信しない（二重ガードのGAS側）
+  if (prop_("ENV") === "dev") {
+    return {
+      ok: true,
+      preview: true,
+      title: title,
+      folderId: folderId,
+      folderName: folderName,
+      itemName: name,
+    };
+  }
+
+  var data = shoppingGet_();
+  var memo = (data.memos || []).filter(function (m) {
+    return (
+      String(m.folderId || "") === folderId && String(m.title || "") === title
+    );
+  })[0];
+  var memoId = memo ? String(memo.memoId || memo.id || "") : "";
+
+  if (memoId) {
+    var exists = (data.items || []).some(function (item) {
+      var itemName = String(item.itemName || item.name || "").trim();
+      return String(item.memoId || "") === memoId && itemName === name;
+    });
+    if (exists) {
+      return {
+        ok: true,
+        alreadyExists: true,
+        memoId: memoId,
+        title: title,
+        folderId: folderId,
+        folderName: folderName,
+        itemName: name,
+      };
+    }
+  } else {
+    var memoRes = shoppingPost_("createMemo", {
+      folderId: folderId,
+      title: title,
+      note: "",
+    });
+    memoId =
+      memoRes.createdMemoId || (memoRes.memo && memoRes.memo.memoId) || "";
+    if (!memoId && memoRes.memos) {
+      var created = memoRes.memos.filter(function (m) {
+        return (
+          String(m.folderId || "") === folderId &&
+          String(m.title || "") === title
+        );
+      });
+      if (created.length) memoId = created[created.length - 1].memoId;
+    }
+    if (!memoId) throw new Error("shopping-memoのメモIDが取得できませんでした");
+  }
+
+  shoppingPost_("saveShoppingItem", {
+    memoId: memoId,
+    itemName: name,
+    priority: "中",
+    buyPlace: "",
+    dueDate: "",
+    productUrl: "",
+    memo: "常備材料の補充",
+  });
+  return {
+    ok: true,
+    memoId: memoId,
+    title: title,
+    folderId: folderId,
+    folderName: folderName,
+    itemName: name,
+  };
 }

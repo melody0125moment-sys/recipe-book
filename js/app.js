@@ -163,8 +163,19 @@ function buildAliasMap(aliases) {
     });
   });
 }
+// 括弧書きを取り除く（例: パスタ（1.6mm）→パスタ、牛肉（切り落とし）→牛肉）。
+// 表示名は元のまま保持し、照合のときだけ使う。
+function stripParenthetical(value) {
+  let s = String(value == null ? "" : value);
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(/\([^()]*\)|（[^（）]*）/g, "");
+  } while (s !== prev);
+  return s.replace(/[\s　]+/g, " ").trim();
+}
 function resolveName(value) {
-  const n = normalizeName(value);
+  const n = normalizeName(stripParenthetical(value));
   return aliasMap.get(n) || n;
 }
 // 材料名同士が同じ食材か（正規化＋別名展開での完全一致のみ。
@@ -181,6 +192,13 @@ function canonicalName(value) {
   const trimmed = String(value == null ? "" : value).trim();
   if (!trimmed) return "";
   return canonicalDisplayMap.get(resolveName(trimmed)) || trimmed;
+}
+// 常備材料の照合名の自動提案: 括弧書きを除いた名前を代表表記に解決する
+// （例: パスタ（1.6mm）→パスタ、葱（青い部分）→ねぎ）
+function deriveMatchName(value) {
+  const base = stripParenthetical(value);
+  if (!base) return "";
+  return canonicalName(base) || base;
 }
 function mealOrder(meal) {
   const idx = MEALS.indexOf(meal || "");
@@ -425,9 +443,15 @@ function seedMockData() {
     },
   ];
   const pantry = ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].map(
-    (name) => ({ name, createdAt: fmt(today) }),
+    (name) => ({ name, matchName: name, createdAt: fmt(today), low: false }),
   );
-  return { recipes, plans, aliases: SEED_ALIASES, pantry };
+  return {
+    recipes,
+    plans,
+    aliases: SEED_ALIASES,
+    pantry,
+    settings: { pantryFolderId: "", pantryFolderName: "" },
+  };
 }
 
 /* ---------- 状態・環境 ---------- */
@@ -441,7 +465,11 @@ const state = {
   env: "dev", // 'dev' | 'prod'
   gasUrl: "",
   isMock: true,
-  data: { recipes: [], plans: [], aliases: [], pantry: [] },
+  data: { recipes: [], plans: [], aliases: [], pantry: [], settings: {} },
+  folderOptions: [],
+  pantryLowMsg: "",
+  pantrySendErrors: [],
+  pantryFolderPrompt: null,
   filterTags: new Set(),
   calCursor: null, // Date（表示中の月）
   selectedDate: "",
@@ -530,6 +558,12 @@ function loadMock() {
       // 旧モックデータへの移行: 常備材料が無ければサンプル常備を足す
       // （空配列＝全部削除済みの場合は足さない）
       if (!Array.isArray(data.pantry)) data.pantry = seedMockData().pantry;
+      if (!data.settings || typeof data.settings !== "object")
+        data.settings = { pantryFolderId: "", pantryFolderName: "" };
+      (data.pantry || []).forEach((item) => {
+        if (item && typeof item === "object" && item.low === undefined)
+          item.low = false;
+      });
       (data.plans || []).forEach((p) => {
         if (p.meal === undefined) p.meal = "";
       });
@@ -561,6 +595,7 @@ async function loadData() {
       aliases:
         data.aliases && data.aliases.length ? data.aliases : SEED_ALIASES,
       pantry: data.pantry || [],
+      settings: data.settings || {},
     };
   }
   buildAliasMap(state.data.aliases);
@@ -613,27 +648,88 @@ async function apiDeletePlan(id) {
   return res;
 }
 
-async function apiSavePantry(name) {
+// 常備材料の重複は「名前＋照合名」の組み合わせで判定する
+// （パスタ（1.6mm）とパスタ（1.8mm）は照合名が同じでも両方登録できる）
+function isSamePantryItem(item, name, matchName) {
+  return (
+    pantryItemName(item).trim() === String(name || "").trim() &&
+    resolveName(pantryMatchName(item)) === resolveName(matchName)
+  );
+}
+async function apiSavePantry(name, matchName, low) {
+  const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
-    if (!state.data.pantry.some((item) => namesMatch(pantryItemName(item), name))) {
-      state.data.pantry.push({ name, createdAt: todayStr() });
-      saveMock();
+    const existing = state.data.pantry.find((item) =>
+      isSamePantryItem(item, name, match),
+    );
+    if (existing) {
+      if (low !== undefined) existing.low = !!low;
+    } else {
+      state.data.pantry.push({
+        name,
+        matchName: match,
+        createdAt: todayStr(),
+        low: !!low,
+      });
     }
+    saveMock();
     return { ok: true };
   }
-  const res = await gasPost("savePantry", { name });
+  const payload = { name, matchName: match };
+  if (low !== undefined) payload.low = !!low;
+  const res = await gasPost("savePantry", payload);
   await loadData();
   return res;
 }
-async function apiDeletePantry(name) {
+async function apiSetPantryLow(name, matchName, low) {
+  return apiSavePantry(name, matchName, !!low);
+}
+async function apiSaveSettings(settings) {
+  if (state.isMock) {
+    state.data.settings = { ...(state.data.settings || {}), ...settings };
+    saveMock();
+    return { ok: true, settings: state.data.settings };
+  }
+  const res = await gasPost("saveSettings", { settings });
+  state.data.settings = { ...(state.data.settings || {}), ...settings };
+  return res;
+}
+async function loadShoppingFolders() {
+  if (state.isMock) {
+    state.folderOptions = [
+      { folderId: "mock-super", name: "スーパー" },
+      { folderId: "mock-drug", name: "ドラッグストア" },
+    ];
+    return state.folderOptions;
+  }
+  const res = await gasPost("shoppingFolders", {});
+  state.folderOptions = res.folders || [];
+  return state.folderOptions;
+}
+async function apiSendPantryLow(name, matchName) {
+  const settings = state.data.settings || {};
+  const payload = {
+    name,
+    matchName: matchName || "",
+    folderId: settings.pantryFolderId || "",
+    folderName: settings.pantryFolderName || "",
+  };
+  // 開発環境・モックでは実送信しない（プレビューのみ）
+  if (state.env === "dev" || state.isMock) {
+    return { ok: true, preview: true, ...payload };
+  }
+  return gasPost("sendPantryLow", payload);
+}
+async function apiDeletePantry(name, matchName) {
+  const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
     state.data.pantry = state.data.pantry.filter(
-      (item) => !namesMatch(pantryItemName(item), name),
+      (item) => !isSamePantryItem(item, name, match),
     );
     saveMock();
     return { ok: true };
   }
-  const res = await gasPost("deletePantry", { name });
+  const res = await gasPost("deletePantry", { name, matchName: match });
   await loadData();
   return res;
 }
@@ -654,20 +750,31 @@ function cookedStats(recipeId) {
 function pantryItemName(item) {
   return typeof item === "string" ? item : (item && item.name) || "";
 }
+// 常備材料の照合名。未設定（旧データ）は名前から自動導出する
+// （括弧書き除去＋代表表記。例: パスタ（1.6mm）→パスタ）
+function pantryMatchName(item) {
+  if (item && typeof item === "object" && String(item.matchName || "").trim())
+    return String(item.matchName).trim();
+  return deriveMatchName(pantryItemName(item));
+}
 function pantryNames() {
   return (state.data.pantry || []).map(pantryItemName).filter(Boolean);
 }
+// 「なくなりそう」状態。シートでは TRUE、旧データでは未設定として扱う
+function isPantryLow(item) {
+  if (!item || typeof item !== "object") return false;
+  const v = item.low;
+  return v === true || v === 1 || v === "TRUE" || v === "true" || v === "low";
+}
 function isPantryIngredient(name, pantryItems) {
-  const items = pantryItems === undefined ? pantryNames() : pantryItems;
-  return items.some((item) => namesMatch(pantryItemName(item), name));
+  const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
+  return items.some((item) => namesMatch(pantryMatchName(item), name));
 }
 // 材料（メイン）が常備材料＋サブ材料の代替で全部揃うか（＋αは含めない）
 function isArumonoOk(recipe, pantryItems) {
   const mains = (recipe.ingredients || []).filter((i) => i.kind === "main");
   if (!mains.length) return false;
-  const items = (pantryItems === undefined ? pantryNames() : pantryItems).map(
-    pantryItemName,
-  );
+  const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
   return calcMissing(recipe, items).missing.length === 0;
 }
 function arumonoBadgeHtml(recipe) {
@@ -702,7 +809,12 @@ function allIngredientNames() {
     }),
   );
   (state.data.aliases || []).forEach((a) => names.add(a.canonical));
-  pantryNames().forEach((n) => names.add(n));
+  (state.data.pantry || []).forEach((item) => {
+    const name = pantryItemName(item);
+    if (name) names.add(name);
+    const match = pantryMatchName(item);
+    if (match) names.add(match);
+  });
   return [...names].sort();
 }
 function renderIngredientDatalist() {
@@ -833,6 +945,13 @@ function renderFilterTags() {
 }
 
 /* ---------- 詳細 ---------- */
+// 常備材料に一致する材料には「常備」バッジを付ける
+// （照合名・括弧書き除去・別名解決は isPantryIngredient 側で判定）
+function pantryBadgeHtml(name) {
+  return isPantryIngredient(name)
+    ? `<span class="pantry-badge">常備</span>`
+    : "";
+}
 function ingredientSection(title, items, mainById) {
   if (!items.length) return "";
   const lis = items
@@ -841,10 +960,68 @@ function ingredientSection(title, items, mainById) {
         i.kind === "sub" && mainById[i.subForId]
           ? `<span class="muted">（${esc(mainById[i.subForId].name)}の代替）</span>`
           : "";
-      return `<li><span>${esc(i.name)}${subFor}</span><span class="amount">${esc(i.amount || "")}</span></li>`;
+      return `<li><span>${esc(i.name)}${pantryBadgeHtml(i.name)}${subFor}</span><span class="amount">${esc(i.amount || "")}</span></li>`;
     })
     .join("");
   return `<h3>${title}</h3><ul class="ingredient-list">${lis}</ul>`;
+}
+// 材料セクション。代替（サブ材料）があるメイン材料には「代替可」ボタンを付け、
+// 押すと材料行の下に代替候補（名前＋分量、常備バッジ付き）が展開表示される。
+// 代替先が紐付いていないサブ材料は、消えないようセクション末尾に残す。
+function mainIngredientSection(title, mains, subs, mainById) {
+  const subsByMainId = {};
+  const orphanSubs = [];
+  subs.forEach((s) => {
+    if (s.subForId && mainById[s.subForId]) {
+      (subsByMainId[s.subForId] = subsByMainId[s.subForId] || []).push(s);
+    } else {
+      orphanSubs.push(s);
+    }
+  });
+  if (!mains.length && !orphanSubs.length) return "";
+  const lis = mains
+    .map((i, idx) => {
+      const alternatives = subsByMainId[i.id] || [];
+      const panelId = `sub-alt-${idx}`;
+      const toggle = alternatives.length
+        ? `<button class="sub-toggle" type="button" data-sub-toggle="${panelId}" aria-expanded="false" aria-controls="${panelId}">代替可<i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button>`
+        : "";
+      const panel = alternatives.length
+        ? `<div class="sub-alternatives" id="${panelId}" hidden><span class="muted">代替：</span>${alternatives
+            .map(
+              (s) =>
+                `<span class="sub-alt-item">${esc(s.name)}${pantryBadgeHtml(s.name)}${s.amount ? ` ${esc(s.amount)}` : ""}</span>`,
+            )
+            .join('<span class="sub-alt-sep"> / </span>')}</div>`
+        : "";
+      return `<li class="ingredient-item"><div class="ingredient-line"><span>${esc(i.name)}${pantryBadgeHtml(i.name)}${toggle}</span><span class="amount">${esc(i.amount || "")}</span></div>${panel}</li>`;
+    })
+    .join("");
+  const orphanHtml = orphanSubs.length
+    ? `<p class="sub-orphan-title">サブ材料</p><ul class="ingredient-list">${orphanSubs
+        .map(
+          (s) =>
+            `<li><span>${esc(s.name)}${pantryBadgeHtml(s.name)}</span><span class="amount">${esc(s.amount || "")}</span></li>`,
+        )
+        .join("")}</ul>`
+    : "";
+  return `<h3>${title}</h3><ul class="ingredient-list">${lis}</ul>${orphanHtml}`;
+}
+function setSubPanelOpen(button, open) {
+  const panel = document.getElementById(button.dataset.subToggle);
+  if (!panel) return;
+  panel.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+}
+function bindSubToggles(root) {
+  root.querySelectorAll("[data-sub-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      setSubPanelOpen(
+        button,
+        button.getAttribute("aria-expanded") !== "true",
+      );
+    });
+  });
 }
 
 function openDetail(id) {
@@ -890,13 +1067,9 @@ function openDetail(id) {
     </div>
     ${arumonoBadgeHtml(recipe) || manualTags(recipe).length ? `<div class="tag-list">${arumonoBadgeHtml(recipe)}${manualTags(recipe).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
     ${recipe.memo ? `<p>${esc(recipe.memo)}</p>` : ""}
-    ${ingredientSection(
+    ${mainIngredientSection(
       `材料（${servingsOf(recipe)}人前）`,
       ingredients.filter((i) => i.kind === "main"),
-      mainById,
-    )}
-    ${ingredientSection(
-      "サブ材料（代替できるもの）",
       ingredients.filter((i) => i.kind === "sub"),
       mainById,
     )}
@@ -969,6 +1142,7 @@ function openDetail(id) {
       alert("エラー: " + err.message);
     }
   });
+  bindSubToggles($("detail-body"));
   bindPlanButtons($("detail-body"), () => openDetail(id));
 }
 
@@ -1281,13 +1455,17 @@ function calcMissing(recipe, pantryItems) {
   const ingredients = recipe.ingredients || [];
   const mains = ingredients.filter((i) => i.kind === "main");
   const subs = ingredients.filter((i) => i.kind === "sub");
+  // 常備側は照合名（無ければ括弧除去＋代表表記）、レシピ側も括弧除去＋代表表記で比べる
+  const pantryMatchNames = (pantryItems || []).map((item) =>
+    pantryMatchName(item),
+  );
   const missing = [];
   let matched = 0;
   mains.forEach((main) => {
-    const okMain = pantryItems.some((h) => namesMatch(h, main.name));
+    const okMain = pantryMatchNames.some((h) => namesMatch(h, main.name));
     const okSub = subs
       .filter((sub) => sub.subForId === main.id)
-      .some((sub) => pantryItems.some((h) => namesMatch(h, sub.name)));
+      .some((sub) => pantryMatchNames.some((h) => namesMatch(h, sub.name)));
     if (okMain || okSub) matched += 1;
     else missing.push(main);
   });
@@ -1315,7 +1493,7 @@ function pantryResultHtml({ recipe, total, matched, missing }) {
 function renderPantryResults() {
   const box = $("pantry-results");
   if (!box) return;
-  const pantry = pantryNames();
+  const pantry = state.data.pantry || [];
   if (!pantry.length) {
     box.innerHTML =
       '<p class="empty">常備材料を登録すると、常備材料だけで作れるレシピと、あと少しで作れるレシピがここに並びます。まずは上の欄から、いつも家にある材料を追加してください。</p>';
@@ -1455,6 +1633,35 @@ function renderDayPanel() {
 }
 
 /* ---------- shopping-memo連携 ---------- */
+// 送信アイテム名の先頭に付ける区分。必須→代替→＋αの順に送る。
+const SHOPPING_KIND_ORDER = { main: 0, sub: 1, plus: 2 };
+function shoppingKindPrefix(kind, subForName) {
+  if (kind === "sub")
+    return subForName ? `【代替：${subForName}】` : "【代替】";
+  if (kind === "plus") return "【＋α】";
+  return "【必須】";
+}
+function shoppingItemName(ing, mainById) {
+  const subForName =
+    ing.kind === "sub" && mainById[ing.subForId]
+      ? mainById[ing.subForId].name
+      : "";
+  const prefix = shoppingKindPrefix(ing.kind, subForName);
+  return ing.amount
+    ? `${prefix}${ing.name} ${ing.amount}`
+    : `${prefix}${ing.name}`;
+}
+function sortByShoppingKind(list, getKind) {
+  return list
+    .map((item, i) => ({ item, i }))
+    .sort(
+      (a, b) =>
+        (SHOPPING_KIND_ORDER[getKind(a.item)] ?? 0) -
+          (SHOPPING_KIND_ORDER[getKind(b.item)] ?? 0) || a.i - b.i,
+    )
+    .map((x) => x.item);
+}
+
 async function openShopping(recipeId) {
   const recipe = recipeById(recipeId);
   if (!recipe) return;
@@ -1466,15 +1673,11 @@ async function openShopping(recipeId) {
   let folders = [];
   let folderNote = "";
   if (state.isMock) {
-    folders = [
-      { folderId: "mock-super", name: "スーパー" },
-      { folderId: "mock-drug", name: "ドラッグストア" },
-    ];
+    folders = await loadShoppingFolders();
     folderNote = "サンプルデータのため、フォルダもサンプルです。";
   } else {
     try {
-      const res = await gasPost("shoppingFolders", {});
-      folders = res.folders || [];
+      folders = await loadShoppingFolders();
       if (!folders.length)
         folderNote =
           "フォルダが取得できませんでした。GASのスクリプトプロパティ SHOPPING_GAS_URL を確認してください。";
@@ -1490,19 +1693,18 @@ async function openShopping(recipeId) {
     .forEach((i) => {
       mainById[i.id] = i;
     });
-  const kindLabel = { main: "材料", sub: "サブ材料", plus: "＋α材料" };
-  const itemsHtml = ingredients
-    .map((i, idx) => {
+  const ordered = sortByShoppingKind(
+    ingredients.map((ing, idx) => ({ ing, idx })),
+    (x) => x.ing.kind,
+  );
+  const itemsHtml = ordered
+    .map(({ ing: i, idx }) => {
       const inPantry = isPantryIngredient(i.name);
       const checked = i.kind === "main" && !inPantry ? "checked" : "";
-      const subNote =
-        i.kind === "sub" && mainById[i.subForId]
-          ? `（${esc(mainById[i.subForId].name)}の代替）`
-          : "";
       return `<label class="shopping-item">
       <input type="checkbox" data-shopping-item="${idx}" ${checked}>
-      <span class="grow">${esc(i.name)}${i.amount ? " " + esc(i.amount) : ""}${subNote}</span>
-      <span class="kind">${kindLabel[i.kind]}${inPantry ? "・常備" : ""}</span>
+      <span class="grow">${esc(shoppingItemName(i, mainById))}</span>
+      ${inPantry ? '<span class="kind">常備</span>' : ""}
     </label>`;
     })
     .join("");
@@ -1534,16 +1736,38 @@ async function sendShopping(force) {
   const recipe = recipeById(state.shoppingRecipeId);
   if (!recipe) return;
   const ingredients = recipe.ingredients || [];
-  const items = [
+  const mainById = {};
+  ingredients
+    .filter((i) => i.kind === "main")
+    .forEach((i) => {
+      mainById[i.id] = i;
+    });
+  const checkedIngredients = [
     ...document.querySelectorAll("[data-shopping-item]:checked"),
-  ].map((el) => {
-    const ing = ingredients[Number(el.dataset.shoppingItem)];
-    return {
-      itemName: ing.amount ? `${ing.name} ${ing.amount}` : ing.name,
-      memo:
-        ing.kind === "main" ? "" : ing.kind === "sub" ? "サブ材料" : "＋α材料",
-    };
-  });
+  ].map((el) => ingredients[Number(el.dataset.shoppingItem)]);
+  const items = sortByShoppingKind(checkedIngredients, (ing) => ing.kind).map(
+    (ing) => {
+      const subForName =
+        ing.kind === "sub" && mainById[ing.subForId]
+          ? mainById[ing.subForId].name
+          : "";
+      return {
+        itemName: shoppingItemName(ing, mainById),
+        name: ing.name,
+        amount: ing.amount || "",
+        kind: ing.kind,
+        subForName,
+        memo:
+          ing.kind === "main"
+            ? "必須材料"
+            : ing.kind === "sub"
+              ? subForName
+                ? `${subForName}の代替`
+                : "サブ材料"
+              : "＋α材料",
+      };
+    },
+  );
   const folderSelect = $("shopping-folder");
   const payload = {
     folderId: folderSelect ? folderSelect.value : "",
@@ -1566,9 +1790,7 @@ async function sendShopping(force) {
     result.innerHTML = `<h3>送信プレビュー（実際には送っていません）</h3>
       <pre class="preview">${esc(
         `フォルダ: ${payload.folderName || "(未選択)"}\nメモ: ${payload.title}\n` +
-          items
-            .map((i) => `・${i.itemName}${i.memo ? `（${i.memo}）` : ""}`)
-            .join("\n"),
+          items.map((i) => `・${i.itemName}`).join("\n"),
       )}</pre>`;
     return;
   }
@@ -1612,29 +1834,81 @@ function switchView(view) {
 function renderAll() {
   renderEnvBadge();
   renderIngredientDatalist();
+  renderPantryFolderSetting();
   renderPantry();
   renderList();
   renderPantryResults();
   renderCalendar();
+  refreshOpenDetail();
+}
+// 詳細画面を開いたまま常備材料などが変わっても、
+// 「常備」バッジ等が古い表示のままにならないよう描き直す。
+// 予定・記録の入力途中とスクロール位置は保持する。
+function refreshOpenDetail() {
+  const modal = $("detail-modal");
+  if (!modal || modal.hidden || !state.detailRecipeId) return;
+  if (!recipeById(state.detailRecipeId)) return;
+  const sheet = modal.querySelector(".modal-sheet");
+  const scrollTop = sheet ? sheet.scrollTop : 0;
+  const planDate = $("detail-plan-date");
+  const planMeal = $("detail-plan-meal");
+  const planStatus = $("detail-plan-status");
+  const saved = {
+    date: planDate ? planDate.value : "",
+    meal: planMeal ? planMeal.value : "",
+    status: planStatus ? planStatus.value : "",
+  };
+  // 展開中の代替候補は、描き直しても開いたままにする
+  const expandedSubs = [
+    ...modal.querySelectorAll('[data-sub-toggle][aria-expanded="true"]'),
+  ].map((el) => el.dataset.subToggle);
+  openDetail(state.detailRecipeId);
+  expandedSubs.forEach((panelId) => {
+    const button = modal.querySelector(`[data-sub-toggle="${panelId}"]`);
+    if (button) setSubPanelOpen(button, true);
+  });
+  if (saved.date && $("detail-plan-date"))
+    $("detail-plan-date").value = saved.date;
+  if ($("detail-plan-meal")) $("detail-plan-meal").value = saved.meal;
+  if (saved.status && $("detail-plan-status"))
+    $("detail-plan-status").value = saved.status;
+  if (sheet) sheet.scrollTop = scrollTop;
 }
 
 /* ---------- 常備材料 ---------- */
 function renderPantry() {
   const box = $("pantry-list");
   if (!box) return;
-  const names = pantryNames();
-  box.innerHTML = names.length
-    ? names
-        .map(
-          (name) =>
-            `<span class="chip static">${esc(name)}<button type="button" class="chip-x" data-pantry-remove="${esc(name)}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`,
-        )
+  const items = state.data.pantry || [];
+  box.innerHTML = items.length
+    ? items
+        .map((item, idx) => {
+          const name = pantryItemName(item);
+          const match = pantryMatchName(item);
+          const low = isPantryLow(item);
+          const matchNote =
+            match && match !== name
+              ? `<span class="pantry-match">照合：${esc(match)}</span>`
+              : "";
+          const lowLabel = low
+            ? '<span class="pantry-low-label">なくなりそう</span>'
+            : "";
+          const warnLabel = low
+            ? `${name}を十分に戻す`
+            : `${name}をなくなりそうにする`;
+          return `<span class="chip static${low ? " is-low" : ""}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-warn" data-pantry-low="${idx}" aria-label="${esc(warnLabel)}" aria-pressed="${low}" title="${esc(warnLabel)}" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
+        })
         .join("")
     : '<span class="muted">まだ登録がありません。</span>';
   box.querySelectorAll("[data-pantry-remove]").forEach((el) => {
     el.addEventListener("click", async () => {
+      const item = (state.data.pantry || [])[Number(el.dataset.pantryRemove)];
+      if (!item) return;
       try {
-        await apiDeletePantry(el.dataset.pantryRemove);
+        await apiDeletePantry(pantryItemName(item), pantryMatchName(item));
+        state.pantrySendErrors = state.pantrySendErrors.filter(
+          (e) => e.name !== pantryItemName(item),
+        );
         renderAll();
         showStatus("常備材料から削除しました");
       } catch (err) {
@@ -1642,24 +1916,205 @@ function renderPantry() {
       }
     });
   });
+  box.querySelectorAll("[data-pantry-low]").forEach((el) => {
+    el.addEventListener("click", () =>
+      togglePantryLow(Number(el.dataset.pantryLow)),
+    );
+  });
+  renderPantryLowMsg();
+}
+
+// 「なくなりそう」送信の結果・エラー・補充先フォルダ選択プロンプトを表示する
+function renderPantryLowMsg() {
+  const box = $("pantry-low-msg");
+  if (!box) return;
+  let html = "";
+  if (state.pantryFolderPrompt) {
+    const { name } = state.pantryFolderPrompt;
+    const options = state.folderOptions || [];
+    html += `<div class="pantry-low-box status-msg">
+      <p>「${esc(name)}」をなくなりそうにしました。送り先の補充先フォルダが未設定です。フォルダを選んでください（設定画面でも変更できます）。</p>
+      <label class="field">補充先フォルダ
+        <select id="pantry-prompt-folder">
+          <option value="">フォルダを選んでください</option>
+          ${options.map((f) => `<option value="${esc(f.folderId)}">${esc(f.name)}</option>`).join("")}
+        </select>
+      </label>
+      ${options.length ? "" : '<p class="muted">フォルダ一覧を取得中です。表示されない場合は設定画面でGAS URLとSHOPPING_GAS_URLを確認してください。</p>'}
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" id="pantry-prompt-save"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>このフォルダに保存して送る</button>
+        <button class="btn" type="button" id="pantry-prompt-settings">設定画面で選ぶ</button>
+      </div>
+    </div>`;
+  }
+  if (state.pantryLowMsg) {
+    html += `<p class="status-msg pantry-low-box">${esc(state.pantryLowMsg)}</p>`;
+  }
+  (state.pantrySendErrors || []).forEach((e, i) => {
+    html += `<div class="pantry-low-box status-msg">
+      <p>「${esc(e.name)}」の送信に失敗しました（${esc(e.message)}）。「なくなりそう」の状態は保持しています。</p>
+      <div class="btn-row"><button class="btn btn-primary" type="button" data-pantry-resend="${i}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>再送する</button></div>
+    </div>`;
+  });
+  box.innerHTML = html;
+  const saveBtn = $("pantry-prompt-save");
+  if (saveBtn) {
+    saveBtn.addEventListener("click", async () => {
+      const select = $("pantry-prompt-folder");
+      const folderId = select ? select.value : "";
+      if (!folderId) {
+        alert("補充先フォルダを選んでください");
+        return;
+      }
+      const folderName =
+        select.selectedOptions[0] &&
+        select.selectedOptions[0].textContent.trim();
+      const prompt = state.pantryFolderPrompt;
+      try {
+        await apiSaveSettings({
+          pantryFolderId: folderId,
+          pantryFolderName: folderName || "",
+        });
+        state.pantryFolderPrompt = null;
+        renderPantryFolderSetting();
+        if (prompt) await sendPantryLowWithFeedback(prompt.name, prompt.matchName);
+      } catch (err) {
+        alert("エラー: " + err.message);
+      }
+    });
+  }
+  const settingsBtn = $("pantry-prompt-settings");
+  if (settingsBtn) {
+    settingsBtn.addEventListener("click", async () => {
+      switchView("settings");
+      await refreshPantryFolderOptions();
+      const select = $("pantry-folder");
+      if (select) select.focus();
+    });
+  }
+  box.querySelectorAll("[data-pantry-resend]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const e = state.pantrySendErrors[Number(el.dataset.pantryResend)];
+      if (!e) return;
+      if (!(state.data.settings || {}).pantryFolderId) {
+        state.pantryFolderPrompt = { name: e.name, matchName: e.matchName };
+        renderPantry();
+        await refreshPantryFolderOptions();
+        renderPantry();
+        return;
+      }
+      await sendPantryLowWithFeedback(e.name, e.matchName);
+    });
+  });
+}
+
+async function sendPantryLowWithFeedback(name, matchName) {
+  const settings = state.data.settings || {};
+  try {
+    const res = await apiSendPantryLow(name, matchName);
+    state.pantrySendErrors = state.pantrySendErrors.filter(
+      (e) => !(e.name === name && e.matchName === matchName),
+    );
+    if (res.preview) {
+      state.pantryLowMsg =
+        `送信プレビュー（実際には送っていません）: フォルダ「${settings.pantryFolderName || res.folderName || "(未選択)"}」の「常備材料」メモへ「${name}」を追加します。`;
+    } else if (res.alreadyExists) {
+      state.pantryLowMsg = `「${name}」は既に「常備材料」メモにあるため、重複追加しませんでした。`;
+    } else {
+      state.pantryLowMsg = `「${name}」を「常備材料」メモへ送りました。shopping-memoで確認してください。`;
+    }
+  } catch (err) {
+    state.pantryLowMsg = "";
+    state.pantrySendErrors = state.pantrySendErrors.filter(
+      (e) => !(e.name === name && e.matchName === matchName),
+    );
+    state.pantrySendErrors.push({ name, matchName, message: err.message });
+  }
+  renderPantry();
+}
+
+async function togglePantryLow(idx) {
+  const item = (state.data.pantry || [])[idx];
+  if (!item) return;
+  const name = pantryItemName(item);
+  const matchName = pantryMatchName(item);
+  const newLow = !isPantryLow(item);
+  try {
+    await apiSetPantryLow(name, matchName, newLow);
+  } catch (err) {
+    alert("エラー: " + err.message);
+    return;
+  }
+  renderAll();
+  if (!newLow) {
+    // 「十分」に戻してもshopping-memo側のアイテムは消さない
+    state.pantryLowMsg = `「${name}」を十分に戻しました。shopping-memo側のアイテムは消しません。`;
+    state.pantrySendErrors = state.pantrySendErrors.filter(
+      (e) => !(e.name === name && e.matchName === matchName),
+    );
+    renderPantry();
+    return;
+  }
+  if (!(state.data.settings || {}).pantryFolderId) {
+    state.pantryFolderPrompt = { name, matchName };
+    state.pantryLowMsg = "";
+    renderPantry();
+    await refreshPantryFolderOptions();
+    renderPantry();
+    return;
+  }
+  await sendPantryLowWithFeedback(name, matchName);
+}
+
+async function refreshPantryFolderOptions() {
+  try {
+    await loadShoppingFolders();
+  } catch (err) {
+    const msg = $("pantry-folder-msg");
+    if (msg) msg.textContent = "フォルダ取得エラー: " + err.message;
+  }
+  renderPantryFolderSetting();
+}
+
+// 名前入力に合わせて照合名を自動提案する（手で直したら上書きしない）
+function syncPantryMatchSuggestion() {
+  const input = $("pantry-input");
+  const matchInput = $("pantry-match-input");
+  if (!input || !matchInput) return;
+  if (!input.value.trim()) {
+    matchInput.value = "";
+    delete matchInput.dataset.touched;
+    return;
+  }
+  if (matchInput.dataset.touched) return;
+  matchInput.value = deriveMatchName(input.value);
 }
 async function addPantryItem() {
   const input = $("pantry-input");
-  const raw = input.value.trim();
-  if (!raw) return;
-  // 表記ゆれ対策: 別名表で代表表記に解決してから保存する
-  const name = canonicalName(raw);
-  if (pantryNames().some((n) => namesMatch(n, name))) {
+  const matchInput = $("pantry-match-input");
+  // 表示名は入力のまま保持する（パスタ（1.6mm）のように細かく書ける）
+  const name = input.value.trim();
+  if (!name) return;
+  const matchName =
+    (matchInput && matchInput.value.trim()) || deriveMatchName(name);
+  if (
+    (state.data.pantry || []).some((item) =>
+      isSamePantryItem(item, name, matchName),
+    )
+  ) {
     $("pantry-msg").textContent = `「${name}」は既に常備材料に登録されています。`;
-    input.value = "";
     return;
   }
   try {
-    await apiSavePantry(name);
+    await apiSavePantry(name, matchName);
     input.value = "";
+    if (matchInput) {
+      matchInput.value = "";
+      delete matchInput.dataset.touched;
+    }
     $("pantry-msg").textContent =
-      name !== raw
-        ? `「${raw}」を代表表記「${name}」で登録しました。`
+      matchName && matchName !== name
+        ? `「${name}」を常備材料に登録しました（照合名：${matchName}）。`
         : `「${name}」を常備材料に登録しました。`;
     renderAll();
   } catch (err) {
@@ -1672,6 +2127,30 @@ function renderSettings() {
   $("env-override").value = localStorage.getItem(LS.envOverride) || "auto";
   $("gas-dev").value = localStorage.getItem(LS.gasDev) || "";
   $("gas-prod").value = localStorage.getItem(LS.gasProd) || "";
+  renderPantryFolderSetting();
+}
+// 補充先フォルダの選択肢を描く。保存済みの選択は一覧取得前でも表示する。
+function renderPantryFolderSetting() {
+  const select = $("pantry-folder");
+  if (!select) return;
+  const settings = state.data.settings || {};
+  const currentId = settings.pantryFolderId || "";
+  const options = [...(state.folderOptions || [])];
+  if (currentId && !options.some((f) => f.folderId === currentId)) {
+    options.unshift({
+      folderId: currentId,
+      name: settings.pantryFolderName || currentId,
+    });
+  }
+  select.innerHTML =
+    '<option value="">未設定</option>' +
+    options
+      .map(
+        (f) =>
+          `<option value="${esc(f.folderId)}"${f.folderId === currentId ? " selected" : ""}>${esc(f.name)}</option>`,
+      )
+      .join("");
+  select.value = currentId;
 }
 
 /* ---------- 初期化 ---------- */
@@ -1707,12 +2186,18 @@ function init() {
   );
 
   $("pantry-add").addEventListener("click", addPantryItem);
-  $("pantry-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      addPantryItem();
-    }
+  $("pantry-input").addEventListener("input", syncPantryMatchSuggestion);
+  $("pantry-match-input").addEventListener("input", (e) => {
+    e.target.dataset.touched = "1";
   });
+  ["pantry-input", "pantry-match-input"].forEach((id) =>
+    $(id).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addPantryItem();
+      }
+    }),
+  );
 
   $("cal-prev").addEventListener("click", () => {
     state.calCursor = new Date(
@@ -1835,6 +2320,47 @@ function init() {
       $("settings-msg").textContent = "接続できませんでした: " + err.message;
     }
   });
+  $("pantry-folder-load").addEventListener("click", async () => {
+    const msg = $("pantry-folder-msg");
+    msg.textContent = "フォルダ一覧を取得中…";
+    try {
+      const folders = await loadShoppingFolders();
+      renderPantryFolderSetting();
+      msg.textContent = folders.length
+        ? `フォルダを${folders.length}件取得しました。選んで「補充先を保存」を押してください。`
+        : "フォルダが取得できませんでした。GASのスクリプトプロパティ SHOPPING_GAS_URL を確認してください。";
+    } catch (err) {
+      msg.textContent = "フォルダ取得エラー: " + err.message;
+    }
+  });
+  $("pantry-folder-save").addEventListener("click", async () => {
+    const select = $("pantry-folder");
+    const msg = $("pantry-folder-msg");
+    const folderId = select ? select.value : "";
+    const folderName =
+      folderId && select.selectedOptions[0]
+        ? select.selectedOptions[0].textContent.trim()
+        : "";
+    try {
+      await apiSaveSettings({
+        pantryFolderId: folderId,
+        pantryFolderName: folderName,
+      });
+      msg.textContent = folderId
+        ? `補充先フォルダを「${folderName}」に保存しました。`
+        : "補充先フォルダを未設定に戻しました。";
+      renderPantryFolderSetting();
+      // フォルダ未設定で止まっていた「なくなりそう」があれば続けて送る
+      if (folderId && state.pantryFolderPrompt) {
+        const prompt = state.pantryFolderPrompt;
+        state.pantryFolderPrompt = null;
+        switchView("pantry");
+        await sendPantryLowWithFeedback(prompt.name, prompt.matchName);
+      }
+    } catch (err) {
+      msg.textContent = "保存エラー: " + err.message;
+    }
+  });
   $("mock-reset").addEventListener("click", async () => {
     if (!confirm("サンプルデータを初期状態に戻しますか？")) return;
     localStorage.removeItem(LS.mock);
@@ -1869,7 +2395,14 @@ if (typeof module !== "undefined" && module.exports) {
     namesMatch,
     calcMissing,
     canonicalName,
+    stripParenthetical,
+    deriveMatchName,
+    pantryMatchName,
+    isSamePantryItem,
+    isPantryIngredient,
+    isPantryLow,
     isArumonoOk,
+    mainIngredientSection,
     sortPlans,
     MEALS,
     SEED_ALIASES,
