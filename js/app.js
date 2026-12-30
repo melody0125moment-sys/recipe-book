@@ -459,6 +459,51 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames) {
     .slice(0, 20)
     .map(({ score, categoryRank, ...candidate }) => candidate);
 }
+// 材料名入力の候補。既存レシピの材料名は使わず、表記ゆれタブに
+// 登録した名前（代表表記・別名・子項目）だけを部分一致で出す。
+function aliasNameCandidates(query, rows) {
+  const q = normalizeName(query || "");
+  if (!q) return [];
+  const effective = prepareAliasRows(rows || []);
+  const categoryRank = (category) => {
+    if (category === "未分類") return 999;
+    if (category === "その他") return 900;
+    const idx = ALIAS_CATEGORIES.indexOf(category);
+    return idx >= 0 ? idx : 100;
+  };
+  const byName = new Map();
+  effective.forEach((row) => {
+    const category = aliasEffectiveCategory(row, effective);
+    aliasRowNames(row).forEach((name, idx) => {
+      const key = normalizeName(name);
+      if (!key.includes(q)) return;
+      const candidate = {
+        name,
+        canonical: row.canonical,
+        parent: row.parent || "",
+        category,
+        isCanonical: idx === 0,
+        score:
+          (key === q ? 0 : key.startsWith(q) ? 1 : 2) * 10 +
+          (idx === 0 ? 0 : 1),
+        categoryRank: categoryRank(category),
+      };
+      const existing = byName.get(name);
+      if (!existing || candidate.score < existing.score)
+        byName.set(name, candidate);
+    });
+  });
+  return [...byName.values()]
+    .sort(
+      (a, b) =>
+        a.score - b.score ||
+        a.categoryRank - b.categoryRank ||
+        a.category.localeCompare(b.category, "ja") ||
+        a.name.localeCompare(b.name, "ja"),
+    )
+    .slice(0, 20)
+    .map(({ score, categoryRank, ...candidate }) => candidate);
+}
 function mealOrder(meal) {
   const idx = MEALS.indexOf(meal || "");
   return idx >= 0 ? idx : MEALS.length; // 未設定は最後
@@ -1380,25 +1425,6 @@ function renderEnvBadge() {
   badge.hidden = !isDev;
   $("mode-badge").hidden = !state.isMock;
 }
-function allIngredientNames() {
-  const names = new Set();
-  state.data.recipes.forEach((r) =>
-    (r.ingredients || []).forEach((i) => {
-      if (i.name) names.add(i.name);
-    }),
-  );
-  (state.data.aliases || []).forEach((a) => names.add(a.canonical));
-  (state.data.pantry || []).forEach((item) => {
-    const name = pantryItemName(item);
-    if (name) names.add(name);
-  });
-  return [...names].sort();
-}
-function renderIngredientDatalist() {
-  $("ingredient-names").innerHTML = allIngredientNames()
-    .map((n) => `<option value="${esc(n)}"></option>`)
-    .join("");
-}
 function renderAuthorDatalist() {
   const names = [
     ...new Set(
@@ -1842,6 +1868,12 @@ function updateServingsLegend() {
     .querySelectorAll("#f-main-rows .ing-amount")
     .forEach((el) => (el.placeholder = `分量（${n}人前）`));
 }
+function ingredientNameInputHtml(placeholder, name) {
+  return `<div class="ingredient-name-combo">
+      <input class="ing-name ingredient-name-input" type="text" placeholder="${placeholder}" value="${name}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false">
+      <div class="ingredient-name-suggestions" role="listbox" aria-label="材料名の候補" hidden></div>
+    </div>`;
+}
 function ingredientRowHtml(kind, item) {
   const name = esc(item ? item.name : "");
   const amount = esc(item ? item.amount : "");
@@ -1849,13 +1881,13 @@ function ingredientRowHtml(kind, item) {
   if (kind === "sub") {
     return `<div class="ingredient-row sub" data-row-kind="sub"${idAttr}>
       <select class="sub-for" aria-label="代替する材料"></select>
-      <input class="ing-name" type="text" list="ingredient-names" placeholder="代替材料名" value="${name}">
+      ${ingredientNameInputHtml("代替材料名", name)}
       <input class="ing-amount" type="text" placeholder="分量" value="${amount}">
       <button class="row-remove" type="button" aria-label="行を削除"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>`;
   }
   return `<div class="ingredient-row" data-row-kind="${kind}"${idAttr}>
-    <input class="ing-name" type="text" list="ingredient-names" placeholder="材料名" value="${name}">
+    ${ingredientNameInputHtml("材料名", name)}
     <input class="ing-amount" type="text" placeholder="分量（${esc(currentFormServings())}人前）" value="${amount}">
     <button class="row-remove" type="button" aria-label="行を削除"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
   </div>`;
@@ -1905,6 +1937,216 @@ function addIngredientRow(kind, item, subForIndex) {
       row.querySelector(".sub-for").value = String(subForIndex);
     }
   }
+}
+
+/* ---------- 材料名入力の候補（表記ゆれに登録した名前だけ） ---------- */
+let ingredientNameActiveInput = null;
+let ingredientNameSuggestionItems = [];
+let ingredientNameActiveIndex = -1;
+let ingredientNameCloseTimer = null;
+let ingredientNameSelecting = false;
+function ingredientNameSuggestionBox(input) {
+  const combo = input && input.closest(".ingredient-name-combo");
+  return combo
+    ? combo.querySelector(".ingredient-name-suggestions")
+    : null;
+}
+function closeIngredientNameSuggestions() {
+  if (ingredientNameCloseTimer) {
+    clearTimeout(ingredientNameCloseTimer);
+    ingredientNameCloseTimer = null;
+  }
+  document
+    .querySelectorAll(".ingredient-name-suggestions")
+    .forEach((box) => {
+      box.classList.remove("is-closing");
+      box.hidden = true;
+      box.innerHTML = "";
+    });
+  document.querySelectorAll(".ingredient-name-input").forEach((input) => {
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  });
+  ingredientNameActiveInput = null;
+  ingredientNameSuggestionItems = [];
+  ingredientNameActiveIndex = -1;
+}
+function setIngredientNameActiveIndex(index) {
+  const input = ingredientNameActiveInput;
+  const box = ingredientNameSuggestionBox(input);
+  if (!input || !box || !ingredientNameSuggestionItems.length) return;
+  ingredientNameActiveIndex = Math.max(
+    0,
+    Math.min(index, ingredientNameSuggestionItems.length - 1),
+  );
+  box.querySelectorAll(".ingredient-name-option").forEach((el, idx) => {
+    const active = idx === ingredientNameActiveIndex;
+    el.classList.toggle("is-active", active);
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) el.scrollIntoView({ block: "nearest" });
+  });
+  input.setAttribute(
+    "aria-activedescendant",
+    `ingredient-name-option-${ingredientNameActiveIndex}`,
+  );
+}
+function selectIngredientNameSuggestion(index, deferClose = false) {
+  const input = ingredientNameActiveInput;
+  const candidate = ingredientNameSuggestionItems[index];
+  if (!input || !candidate) return;
+  input.value = candidate.name;
+  ingredientNameSelecting = true;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  ingredientNameSelecting = false;
+  if (!deferClose) {
+    closeIngredientNameSuggestions();
+    input.focus();
+    return;
+  }
+  // 親候補と同じく、タップ直後に候補を消すと後続のclickが
+  // 下のボタンへ抜けるため、透明な候補を少し残して受け止める。
+  const box = ingredientNameSuggestionBox(input);
+  ingredientNameActiveIndex = -1;
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
+  if (box) box.classList.add("is-closing");
+  if (ingredientNameCloseTimer) clearTimeout(ingredientNameCloseTimer);
+  ingredientNameCloseTimer = setTimeout(
+    closeIngredientNameSuggestions,
+    400,
+  );
+  input.focus();
+}
+function renderIngredientNameSuggestions(input, force = false) {
+  const box = ingredientNameSuggestionBox(input);
+  if (!input || !box) return;
+  if (
+    ingredientNameCloseTimer &&
+    ingredientNameActiveInput === input &&
+    !force
+  )
+    return;
+  if (ingredientNameCloseTimer) {
+    clearTimeout(ingredientNameCloseTimer);
+    ingredientNameCloseTimer = null;
+  }
+  if (ingredientNameActiveInput && ingredientNameActiveInput !== input)
+    closeIngredientNameSuggestions();
+  ingredientNameActiveInput = input;
+  box.classList.remove("is-closing");
+  ingredientNameSuggestionItems = aliasNameCandidates(
+    input.value,
+    state.data.aliases,
+  );
+  if (ingredientNameActiveIndex >= ingredientNameSuggestionItems.length)
+    ingredientNameActiveIndex = -1;
+  if (!ingredientNameSuggestionItems.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  box.innerHTML = ingredientNameSuggestionItems
+    .map((candidate, idx) => {
+      const meta = [];
+      if (!candidate.isCanonical) meta.push(`代表：${candidate.canonical}`);
+      if (candidate.parent) meta.push(`親：${candidate.parent}`);
+      return `<button type="button" class="ingredient-name-option${idx === ingredientNameActiveIndex ? " is-active" : ""}" id="ingredient-name-option-${idx}" role="option" aria-selected="${idx === ingredientNameActiveIndex}" data-ingredient-name-option="${idx}">
+        <span class="ingredient-name-option-main">
+          <span class="ingredient-name-option-name">${esc(candidate.name)}</span>
+          <span class="ingredient-name-option-category">${esc(candidate.category)}</span>
+        </span>
+        ${meta.length ? `<span class="ingredient-name-option-meta">${esc(meta.join("・"))}</span>` : ""}
+      </button>`;
+    })
+    .join("");
+  box.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  if (ingredientNameActiveIndex >= 0)
+    input.setAttribute(
+      "aria-activedescendant",
+      `ingredient-name-option-${ingredientNameActiveIndex}`,
+    );
+  else input.removeAttribute("aria-activedescendant");
+  box.querySelectorAll("[data-ingredient-name-option]").forEach((el) => {
+    const idx = Number(el.dataset.ingredientNameOption);
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      selectIngredientNameSuggestion(idx, true);
+    });
+    el.addEventListener("pointerup", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("mouseenter", () =>
+      setIngredientNameActiveIndex(idx),
+    );
+  });
+}
+function bindIngredientNameSuggestions() {
+  document.addEventListener("input", (e) => {
+    if (ingredientNameSelecting) return;
+    const input = e.target.closest(".ingredient-name-input");
+    if (!input) return;
+    ingredientNameActiveIndex = -1;
+    renderIngredientNameSuggestions(input, true);
+  });
+  document.addEventListener("focusin", (e) => {
+    const input = e.target.closest(".ingredient-name-input");
+    if (input && input.value.trim())
+      renderIngredientNameSuggestions(input);
+  });
+  // 常備材料のEnter追加より先に候補選択を処理するためcaptureで拾う
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const input = e.target.closest(".ingredient-name-input");
+      if (!input || e.isComposing) return;
+      const box = ingredientNameSuggestionBox(input);
+      const open =
+        ingredientNameActiveInput === input &&
+        box &&
+        !box.hidden &&
+        !box.classList.contains("is-closing") &&
+        ingredientNameSuggestionItems.length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!open) renderIngredientNameSuggestions(input, true);
+        setIngredientNameActiveIndex(ingredientNameActiveIndex + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!open) renderIngredientNameSuggestions(input, true);
+        setIngredientNameActiveIndex(
+          ingredientNameActiveIndex < 0
+            ? ingredientNameSuggestionItems.length - 1
+            : ingredientNameActiveIndex - 1,
+        );
+      } else if (e.key === "Enter" && open && ingredientNameActiveIndex >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectIngredientNameSuggestion(ingredientNameActiveIndex);
+      } else if (e.key === "Escape" && open) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeIngredientNameSuggestions();
+      } else if (e.key === "Tab") {
+        closeIngredientNameSuggestions();
+      }
+    },
+    true,
+  );
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".ingredient-name-combo"))
+      closeIngredientNameSuggestions();
+  });
 }
 
 function openForm(recipe) {
@@ -2977,7 +3219,6 @@ function switchView(view) {
 function renderAll() {
   renderEnvBadge();
   renderEnvWarning();
-  renderIngredientDatalist();
   renderAuthorDatalist();
   renderPantryFolderSetting();
   renderPantry();
@@ -4050,6 +4291,7 @@ function init() {
     $("alias-msg").textContent = "";
   });
   bindAliasParentInput();
+  bindIngredientNameSuggestions();
   $("alias-search").addEventListener("input", renderAliases);
   $("alias-delete-all").addEventListener("click", deleteAllAliases);
 
@@ -4310,6 +4552,7 @@ if (typeof module !== "undefined" && module.exports) {
     pantryMatchKeys,
     pantryItemMatchType,
     aliasParentCandidates,
+    aliasNameCandidates,
     isSamePantryItem,
     isPantryIngredient,
     matchedPantryNames,
