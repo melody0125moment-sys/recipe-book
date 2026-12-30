@@ -1399,6 +1399,21 @@ function renderIngredientDatalist() {
     .map((n) => `<option value="${esc(n)}"></option>`)
     .join("");
 }
+function renderAuthorDatalist() {
+  const names = [
+    ...new Set(
+      state.data.recipes
+        .map((r) => String(r.author || "").trim())
+        .filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "ja"));
+  $("author-names").innerHTML = names
+    .map((n) => `<option value="${esc(n)}"></option>`)
+    .join("");
+}
+function updateAuthorFilterClear() {
+  $("filter-author-clear").hidden = !$("filter-author").value;
+}
 
 /* ---------- 一覧 ---------- */
 function recipeMatchesKeyword(recipe, query) {
@@ -1424,10 +1439,12 @@ function filteredRecipes() {
   const query = $("search-input").value.trim();
   const type = $("filter-type").value;
   const time = $("filter-time").value ? Number($("filter-time").value) : null;
+  const author = normalizeName($("filter-author").value);
   const sort = $("filter-sort").value;
   let list = state.data.recipes.filter((r) => {
     if (!recipeMatchesKeyword(r, query)) return false;
     if (type && r.type !== type) return false;
+    if (author && !normalizeName(r.author).includes(author)) return false;
     if (time !== null && !(Number(r.timeMin) > 0 && Number(r.timeMin) <= time))
       return false;
     if (state.filterTags.size) {
@@ -2955,6 +2972,7 @@ function renderAll() {
   renderEnvBadge();
   renderEnvWarning();
   renderIngredientDatalist();
+  renderAuthorDatalist();
   renderPantryFolderSetting();
   renderPantry();
   renderAliases();
@@ -3915,6 +3933,16 @@ function init() {
   $("btn-add").addEventListener("click", () => openForm(null));
 
   ["search-input"].forEach((id) => $(id).addEventListener("input", renderList));
+  $("filter-author").addEventListener("input", () => {
+    updateAuthorFilterClear();
+    renderList();
+  });
+  $("filter-author-clear").addEventListener("click", () => {
+    $("filter-author").value = "";
+    updateAuthorFilterClear();
+    renderList();
+    $("filter-author").focus();
+  });
   ["filter-type", "filter-time", "filter-sort"].forEach((id) =>
     $(id).addEventListener("change", renderList),
   );

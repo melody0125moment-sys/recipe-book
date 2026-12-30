@@ -78,6 +78,26 @@
               <option value="120">2時間以内</option>
               <option value="240">4時間以内</option>
             </select>
+            <div class="filter-author-wrap">
+              <input
+                id="filter-author"
+                type="text"
+                list="author-names"
+                placeholder="レシピ開発者"
+                aria-label="レシピ開発者"
+                autocomplete="off"
+              />
+              <button
+                id="filter-author-clear"
+                class="filter-author-clear"
+                type="button"
+                aria-label="レシピ開発者の絞り込みをクリア"
+                hidden
+              >
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+              </button>
+              <datalist id="author-names"></datalist>
+            </div>
             <select id="filter-sort" aria-label="並び順">
               <option value="new">登録が新しい順</option>
               <option value="old">登録が古い順</option>
