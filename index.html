@@ -45,7 +45,7 @@
           <i class="fa-solid fa-jar" aria-hidden="true"></i>常備食品
         </button>
         <button class="tab" data-view="aliases" type="button">
-          <i class="fa-solid fa-code-branch" aria-hidden="true"></i>表記ゆれ
+          <i class="fa-solid fa-code-branch" aria-hidden="true"></i>食品マスタ
         </button>
         <button class="tab" data-view="settings" type="button">
           <i class="fa-solid fa-gear" aria-hidden="true"></i>設定
@@ -128,7 +128,7 @@
                 id="pantry-input"
                 class="ingredient-name-input"
                 type="text"
-                placeholder="材料名"
+                placeholder="食品マスタから選択"
                 title="例：パスタ（1.6mm）"
                 aria-label="常備食品の名前"
                 autocomplete="off"
@@ -139,7 +139,7 @@
               <div
                 class="ingredient-name-suggestions"
                 role="listbox"
-                aria-label="材料名の候補"
+                aria-label="食品マスタの候補"
                 hidden
               ></div>
             </div>
@@ -202,16 +202,14 @@
         </div>
       </section>
 
-      <!-- 表記ゆれ -->
+      <!-- 食品マスタ -->
       <section id="view-aliases" class="view" hidden>
         <div class="card">
-          <h2>表記ゆれ</h2>
+          <h2>食品マスタ</h2>
           <p class="muted desc-text">
-            <span class="desc-line">同じ意味の名前をまとめます。</span
+            <span class="desc-line">食品名を登録します。</span
             ><span class="desc-line"
-              >親を設定すると、常備食品にある子で</span
-            ><span class="desc-line"
-              >親の名前のレシピも揃った扱いになります。</span
+              >同じ意味の名前と親子関係もまとめられます。</span
             >
           </p>
           <form id="alias-form" class="alias-form" data-mode="single">
@@ -320,7 +318,7 @@
             type="search"
             placeholder="検索"
             autocomplete="off"
-            aria-label="表記ゆれを検索"
+            aria-label="食品マスタを検索"
           />
           <div id="alias-list" class="alias-list"></div>
           <div class="btn-row alias-delete-all-row">
@@ -533,6 +531,23 @@
 
           <fieldset class="field">
             <legend id="f-main-legend">材料（2人前）</legend>
+            <p class="muted ingredient-master-help">
+              材料名は食品マスタから選択。無いものはその場で登録できます。
+            </p>
+            <div
+              id="f-unconfirmed-bulk"
+              class="ingredient-bulk-register"
+              hidden
+            >
+              <span id="f-unconfirmed-bulk-msg"></span>
+              <button
+                id="f-register-unconfirmed"
+                class="btn btn-small"
+                type="button"
+              >
+                未確定の材料をすべて食品マスタに登録
+              </button>
+            </div>
             <div id="f-main-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="main">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>材料を追加

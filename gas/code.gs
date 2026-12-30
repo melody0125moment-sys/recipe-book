@@ -48,9 +48,20 @@ var SHEETS = {
     // wantToMake（作りたいフラグ、TRUEで有効）も末尾追加。旧データは空＝オフ。
     "wantToMake",
   ],
-  ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "sort"],
-  // aliases: canonical=代表表記, aliases=同列の別名（カンマ区切り）,
-  // parent=親項目の代表表記, category=カテゴリ。
+  // ingredients の note（材料ごとの補足）は既存シートのデータが
+  // ずれないよう末尾に追加する。旧データは空として扱う。
+  ingredients: [
+    "id",
+    "recipeId",
+    "kind",
+    "name",
+    "amount",
+    "subForId",
+    "sort",
+    "note",
+  ],
+  // aliases: canonical=主な名前, aliases=同列の別名（カンマ区切り）,
+  // parent=親項目の主な名前, category=カテゴリ。
   // parent / category は既存シートのデータがずれないよう末尾に追加する。
   // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
   aliases: ["canonical", "aliases", "parent", "category"],
@@ -113,6 +124,7 @@ function setupSampleData() {
           kind: "main",
           name: "鶏もも肉",
           amount: "300g",
+          note: "皮は好みで外してよい",
           subForId: "",
         },
         { id: "c2", kind: "main", name: "玉ねぎ", amount: "1個", subForId: "" },
@@ -141,6 +153,24 @@ function setupSampleData() {
       ],
     },
   });
+  var aliasesSheet = sheet_("aliases");
+  if (aliasesSheet.getLastRow() < 2) {
+    saveAliases_({
+      aliases: [
+        { canonical: "鶏もも肉", aliases: ["鶏モモ肉", "とりもも肉"], category: "肉" },
+        { canonical: "鶏むね肉", aliases: ["鶏ムネ肉", "とりむね肉"], category: "肉" },
+        { canonical: "玉ねぎ", aliases: ["玉葱", "オニオン"], category: "野菜" },
+        { canonical: "カレールー", aliases: [], category: "その他" },
+        { canonical: "お米", aliases: ["米", "ご飯"], category: "主食" },
+        { canonical: "にんにく", aliases: [], category: "野菜" },
+        { canonical: "塩", aliases: [], category: "調味料" },
+        { canonical: "砂糖", aliases: [], category: "調味料" },
+        { canonical: "しょうゆ", aliases: ["醤油"], category: "調味料" },
+        { canonical: "みりん", aliases: [], category: "調味料" },
+        { canonical: "たまご", aliases: ["卵", "玉子"], category: "乳製品・卵" },
+      ],
+    });
+  }
   var pantrySheet = sheet_("pantry");
   if (pantrySheet.getLastRow() < 2) {
     ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].forEach(function (name) {
@@ -370,6 +400,7 @@ function listAll_() {
         kind: String(ing.kind),
         name: String(ing.name),
         amount: String(ing.amount || ""),
+        note: String(ing.note || ""),
         subForId: String(ing.subForId || ""),
       });
     });
@@ -466,7 +497,8 @@ function saveRecipe_(payload) {
     parseFlag_(r.wantToMake) ? true : "",
   ]);
   deleteRowsWhere_("ingredients", 1, id); // recipeId列
-  var sheet = sheet_("ingredients");
+  // 既存シートに note 列が無ければ見出し末尾へ足す
+  var sheet = ensureHeaders_("ingredients");
   // 材料はappendRowを繰り返さず、まとめて1回で書き込む（高速化）
   var ingredientRows = (r.ingredients || []).map(function (ing, idx) {
     return [
@@ -477,11 +509,17 @@ function saveRecipe_(payload) {
       ing.amount || "",
       ing.subForId || "",
       idx,
+      ing.note || "",
     ];
   });
   if (ingredientRows.length) {
     sheet
-      .getRange(sheet.getLastRow() + 1, 1, ingredientRows.length, 7)
+      .getRange(
+        sheet.getLastRow() + 1,
+        1,
+        ingredientRows.length,
+        SHEETS.ingredients.length,
+      )
       .setValues(ingredientRows);
   }
   // フロントは保存後に全件再取得しないため、確定した日付を応答に含める
@@ -660,8 +698,8 @@ function deletePantry_(payload) {
   return { ok: true };
 }
 
-/* ---------- 表記ゆれ（aliasesシート） ---------- */
-// 表記ゆれ項目を全件置き換えで保存する（アプリの表記ゆれタブから）。
+/* ---------- 食品マスタ（aliasesシート） ---------- */
+// 食品マスタ項目を全件置き換えで保存する（アプリの食品マスタタブから）。
 // 固定辞書は無く、全部ユーザー登録のみ。
 function saveAliases_(payload) {
   var incoming = payload.aliases || [];
@@ -671,7 +709,7 @@ function saveAliases_(payload) {
     var canonical = String((row && row.canonical) || "").trim();
     if (!canonical) return;
     if (seen[canonical])
-      throw new Error("代表表記が重複しています: " + canonical);
+      throw new Error("主な名前が重複しています: " + canonical);
     seen[canonical] = true;
     var aliases = Array.isArray(row.aliases)
       ? row.aliases
@@ -691,7 +729,7 @@ function saveAliases_(payload) {
       String(row.category || "").trim(),
     ]);
   });
-  // 親の循環を防ぐ（代表表記の完全一致でたどる）
+  // 親の循環を防ぐ（主な名前の完全一致でたどる）
   var parentByCanonical = {};
   rows.forEach(function (row) {
     parentByCanonical[row[0]] = row[2];
