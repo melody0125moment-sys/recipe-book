@@ -1380,117 +1380,11 @@ pre.preview {
 }
 
 /* 食品マスタ */
-.alias-form {
-  display: flex;
-  flex-direction: column;
-}
-.alias-mode-switch {
-  order: 0;
-  display: flex;
-  gap: 0.25rem;
-  padding: 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: #fff;
-}
-.alias-mode-btn {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 700;
-  padding: 0.55rem 0.4rem;
-  touch-action: manipulation;
-}
-.alias-mode-btn.is-active {
-  background: #f6ecdd;
-  color: var(--accent-dark);
-}
-.alias-mode-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-.alias-mode-help {
-  order: 1;
-  margin: 0.55rem 0 0.9rem;
-}
-.alias-name-field {
-  order: 2;
-}
-.alias-form-row {
-  order: 3;
-}
-.alias-form-actions {
-  order: 4;
-}
-#alias-msg {
-  order: 5;
-}
-.alias-form[data-mode="bulk"] .alias-form-row {
-  order: 2;
-}
-.alias-form[data-mode="bulk"] .alias-name-field {
-  order: 3;
-}
 .alias-msg-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-top: 0.55rem;
-}
-.alias-name-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.3rem;
-}
-.alias-name-chips:empty {
-  margin-top: 0;
-}
-.alias-name-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  max-width: 100%;
-  border: 1px solid var(--border);
-  background: #fff;
-  border-radius: 999px;
-  padding: 0.22rem 0.4rem 0.22rem 0.75rem;
-  font-size: 0.9rem;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.alias-chip-remove {
-  flex: none;
-  border: none;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-  padding: 0.1rem 0.3rem;
-  font-size: 0.8rem;
-  line-height: 1;
-}
-.alias-name-add-row {
-  display: flex;
-  gap: 0.6rem;
-  margin-top: 0.5rem;
-}
-.alias-name-combo {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-}
-.alias-name-add-row input {
-  width: 100%;
-  min-width: 0;
-  margin-top: 0;
-}
-.alias-name-add-row .btn {
-  flex: none;
 }
 .alias-form-row {
   display: grid;
@@ -1504,7 +1398,6 @@ pre.preview {
   position: relative;
 }
 .alias-parent-suggestions,
-.alias-child-suggestions,
 .ingredient-name-suggestions {
   position: absolute;
   z-index: 30;
@@ -1520,19 +1413,16 @@ pre.preview {
   box-shadow: 0 0.6rem 1.4rem rgba(51, 48, 43, 0.16);
 }
 .alias-parent-suggestions[hidden],
-.alias-child-suggestions[hidden],
 .ingredient-name-suggestions[hidden] {
   display: none;
 }
 /* 候補を選んだ直後、後続のclickを下のボタンへ抜けさせないため
    見た目だけ消して少しの間その場に残す（JS側で400ms後に閉じる） */
 .alias-parent-suggestions.is-closing,
-.alias-child-suggestions.is-closing,
 .ingredient-name-suggestions.is-closing {
   opacity: 0;
 }
 .alias-parent-option,
-.alias-child-option,
 .ingredient-name-option {
   display: block;
   width: 100%;
@@ -1546,20 +1436,16 @@ pre.preview {
   font: inherit;
 }
 .alias-parent-option:first-child,
-.alias-child-option:first-child,
 .ingredient-name-option:first-child {
   border-top: none;
 }
 .alias-parent-option:hover,
 .alias-parent-option.is-active,
-.alias-child-option:hover,
-.alias-child-option.is-active,
 .ingredient-name-option:hover,
 .ingredient-name-option.is-active {
   background: #f6ecdd;
 }
 .alias-parent-option-main,
-.alias-child-option-main,
 .ingredient-name-option-main {
   display: flex;
   align-items: baseline;
@@ -1567,20 +1453,17 @@ pre.preview {
   gap: 0.6rem;
 }
 .alias-parent-option-name,
-.alias-child-option-name,
 .ingredient-name-option-name {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 .alias-parent-option-category,
-.alias-child-option-category,
 .ingredient-name-option-category {
   flex: none;
   color: var(--muted);
   font-size: 0.78rem;
 }
 .alias-parent-option-meta,
-.alias-child-option-meta,
 .ingredient-name-option-meta {
   display: block;
   color: var(--muted);
@@ -1768,7 +1651,3 @@ pre.preview {
   overflow-wrap: anywhere;
 }
 
-.alias-name-chips[hidden],
-#alias-name-add[hidden] {
-  display: none;
-}

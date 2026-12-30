@@ -206,88 +206,10 @@
       <section id="view-aliases" class="view" hidden>
         <div class="card">
           <h2>食品マスタ</h2>
-          <p class="muted desc-text">
-            <span class="desc-line">食品名を1つずつ登録します。</span
-            ><span class="desc-line">親子関係も設定できます。</span>
-          </p>
-          <form id="alias-form" class="alias-form" data-mode="single">
-            <div class="alias-mode-switch" role="group" aria-label="登録方法">
-              <button
-                id="alias-mode-single"
-                class="alias-mode-btn is-active"
-                type="button"
-                aria-pressed="true"
-              >
-                1項目を登録
-              </button>
-              <button
-                id="alias-mode-bulk"
-                class="alias-mode-btn"
-                type="button"
-                aria-pressed="false"
-              >
-                親子まとめて登録
-              </button>
-            </div>
-            <p id="alias-mode-help" class="muted alias-mode-help">
-              食品名は1つだけ登録します。親は任意です。
-            </p>
-            <div class="field alias-name-field">
-              <span id="alias-name-label" class="field-label"
-                >食品名</span
-              >
-              <div id="alias-name-chips" class="alias-name-chips" hidden></div>
-              <div class="alias-name-add-row">
-                <div class="alias-name-combo">
-                  <input
-                    id="alias-name-input"
-                    type="text"
-                    placeholder="食品名を入力"
-                    autocomplete="off"
-                    aria-label="食品名"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded="false"
-                    aria-controls="alias-child-suggestions"
-                  />
-                  <div
-                    id="alias-child-suggestions"
-                    class="alias-child-suggestions"
-                    role="listbox"
-                    aria-label="子の候補"
-                    hidden
-                  ></div>
-                </div>
-                <button id="alias-name-add" class="btn" type="button" hidden>
-                  <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
-                </button>
-              </div>
-            </div>
+          <form id="alias-form" class="alias-form">
             <div class="alias-form-row">
-              <div class="field">
-                <label id="alias-parent-label" for="alias-parent">親</label>
-                <div class="alias-parent-combo">
-                  <input
-                    id="alias-parent"
-                    type="text"
-                    placeholder="なし"
-                    autocomplete="off"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded="false"
-                    aria-controls="alias-parent-suggestions"
-                  />
-                  <div
-                    id="alias-parent-suggestions"
-                    class="alias-parent-suggestions"
-                    role="listbox"
-                    aria-label="親の候補"
-                    hidden
-                  ></div>
-                </div>
-              </div>
               <label class="field"
-                ><span id="alias-category-label">カテゴリ</span>
+                ><span>カテゴリ</span>
                 <select id="alias-category">
                   <option value="肉">肉</option>
                   <option value="魚介">魚介</option>
@@ -300,7 +222,39 @@
                   <option value="" selected>未分類</option>
                 </select>
               </label>
+              <div class="field">
+                <label for="alias-parent">所属</label>
+                <div class="alias-parent-combo">
+                  <input
+                    id="alias-parent"
+                    type="text"
+                    placeholder="例：豚肉"
+                    autocomplete="off"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="alias-parent-suggestions"
+                  />
+                  <div
+                    id="alias-parent-suggestions"
+                    class="alias-parent-suggestions"
+                    role="listbox"
+                    aria-label="所属の候補"
+                    hidden
+                  ></div>
+                </div>
+              </div>
             </div>
+            <label class="field alias-name-field"
+              ><span>食品名</span>
+              <input
+                id="alias-name-input"
+                type="text"
+                placeholder="例：豚バラ"
+                autocomplete="off"
+                aria-label="食品名"
+              />
+            </label>
             <div class="btn-row alias-form-actions">
               <button id="alias-save" class="btn btn-primary" type="submit">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
