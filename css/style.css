@@ -217,6 +217,20 @@ legend {
   color: var(--muted);
   font-size: 0.88rem;
 }
+/* 説明文: 文の区切りで改行し、語の途中で折れないようにする */
+.desc-text {
+  line-break: strict;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.desc-line {
+  display: inline-block;
+}
+@media (max-width: 640px) {
+  .desc-line {
+    display: block;
+  }
+}
 .empty {
   color: var(--muted);
   text-align: center;
@@ -228,6 +242,26 @@ legend {
   color: var(--accent-dark);
   border-radius: 8px;
   padding: 0.6rem 0.9rem;
+}
+/* 自動で消える通知。閉じるボタンは右端に置く */
+.notice-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice-close {
+  flex: none;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.1rem 0.25rem;
+  line-height: 1;
 }
 /* 開発/本番の接続先取り違え警告（常時表示） */
 .env-warning {
@@ -435,6 +469,52 @@ legend {
 .recipe-card:hover {
   border-color: #cfc2ab;
 }
+.recipe-card-wrap {
+  position: relative;
+  height: 100%;
+}
+/* 「作りたい」しおりボタン（一覧カード右上） */
+.want-btn-card {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.92);
+  color: #b8a88f;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  touch-action: manipulation;
+}
+.want-btn-card.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.want-btn-card[aria-busy="true"] {
+  opacity: 0.75;
+}
+/* 詳細画面の「作りたい」ボタン */
+.want-btn {
+  color: var(--muted);
+}
+.want-btn.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.chip-want i {
+  margin-right: 0.3rem;
+  color: #b8a88f;
+}
+.chip-want.is-on i {
+  color: #fff;
+}
 .card-photo {
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -521,7 +601,7 @@ legend {
   padding: 0.05rem 0.55rem;
 }
 
-/* 常備材料の追加は材料名と追加ボタンだけの1行 */
+/* 常備食品の追加は材料名と追加ボタンだけの1行 */
 .pantry-input-row {
   display: grid;
   grid-template-columns: minmax(0, 22rem) auto;
@@ -985,22 +1065,26 @@ legend {
   border: 1px solid var(--border);
   background: #fff;
   border-radius: 8px;
-  width: 2.4rem;
+  width: 2rem;
+  min-height: 2.25rem;
+  align-self: center;
+  padding: 0;
   cursor: pointer;
   color: var(--muted);
+  font-size: 0.85rem;
 }
 
 /* どのタブでも右下に出る「上部に戻る」ボタン（モーダルより下の重なり順） */
 .back-to-top {
   position: fixed;
-  right: max(1rem, env(safe-area-inset-right));
-  bottom: max(1rem, env(safe-area-inset-bottom));
+  right: calc(1rem + env(safe-area-inset-right));
+  bottom: calc(1rem + env(safe-area-inset-bottom));
   z-index: 40;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 3rem;
-  height: 3rem;
+  width: 3.25rem;
+  height: 3.25rem;
   border: 1px solid var(--accent-dark);
   border-radius: 50%;
   background: var(--accent);
@@ -1019,6 +1103,15 @@ legend {
 .back-to-top[hidden] {
   display: none;
 }
+/* モーダル内用。シートと同じ大きさのラッパーの内側右下に置くため、
+   画面幅やシートの高さによらず、シートからはみ出さない。
+   保存・キャンセル等が並ぶ左下とは重ならない位置にする。 */
+.modal-back-to-top {
+  position: absolute;
+  right: 0.85rem;
+  bottom: 0.85rem;
+  z-index: 60;
+}
 
 .modal {
   position: fixed;
@@ -1030,7 +1123,7 @@ legend {
   inset: 0;
   background: rgba(51, 44, 36, 0.45);
 }
-.modal-sheet {
+.modal-sheet-wrap {
   position: absolute;
   left: 50%;
   top: 4vh;
@@ -1039,7 +1132,20 @@ legend {
   max-width: calc(100vw - 1.2rem);
   max-height: 92vh;
   max-height: 92dvh;
+  display: flex;
+}
+.modal-sheet {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  max-height: 92vh;
+  max-height: 92dvh;
   overflow-y: auto;
+  /* 材料行の追加・削除等で中身の高さが変わっても、
+     ブラウザのスクロールアンカーで表示位置を勝手にずらさない */
+  overflow-anchor: none;
   /* 中の要素がはみ出しても横スクロール・横揺れさせない */
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -1051,12 +1157,21 @@ legend {
   padding: 1.2rem 1.2rem calc(3rem + env(safe-area-inset-bottom));
 }
 @media (max-width: 640px) {
-  .modal-sheet {
+  .modal-sheet-wrap {
     top: max(0.6rem, env(safe-area-inset-top));
     max-height: calc(
       100dvh - max(0.6rem, env(safe-area-inset-top)) - 0.6rem
     );
+  }
+  .modal-sheet {
+    max-height: calc(
+      100dvh - max(0.6rem, env(safe-area-inset-top)) - 0.6rem
+    );
     padding-bottom: calc(3.5rem + env(safe-area-inset-bottom));
+  }
+  .modal-back-to-top {
+    right: 0.7rem;
+    bottom: 0.7rem;
   }
 }
 .modal-sheet > *,
@@ -1108,9 +1223,9 @@ legend {
   white-space: nowrap;
   flex: none;
 }
-/* 詳細の材料リストで、常備材料に一致する材料に付く表示。
+/* 詳細の材料リストで、常備食品に一致する材料に付く表示。
    同じ項目で一致すれば「常備」バッジのみ、親子関係で一致すれば
-   「常備※」ボタンになり、押すと一致した常備材料の名前が展開表示される */
+   「常備※」ボタンになり、押すと一致した常備食品の名前が展開表示される */
 .pantry-badge {
   display: inline-block;
   vertical-align: 0.12em;
@@ -1264,61 +1379,12 @@ pre.preview {
   font-size: 16px;
 }
 
-/* 表記ゆれ */
-.alias-name-chips {
+/* 食品マスタ */
+.alias-msg-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.3rem;
-}
-.alias-name-chips:empty {
-  margin-top: 0;
-}
-.alias-name-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  max-width: 100%;
-  border: 1px solid var(--border);
-  background: #fff;
-  border-radius: 999px;
-  padding: 0.22rem 0.4rem 0.22rem 0.75rem;
-  font-size: 0.9rem;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.alias-name-chip.is-canonical {
-  border-color: var(--accent);
-  background: #f6ecdd;
-  font-weight: 600;
-}
-.alias-chip-mark {
-  font-size: 0.68rem;
-  color: var(--accent);
-  white-space: nowrap;
-}
-.alias-chip-remove {
-  flex: none;
-  border: none;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-  padding: 0.1rem 0.3rem;
-  font-size: 0.8rem;
-  line-height: 1;
-}
-.alias-name-add-row {
-  display: flex;
-  gap: 0.6rem;
-  margin-top: 0.5rem;
-}
-.alias-name-add-row input {
-  flex: 1;
-  min-width: 0;
-  margin-top: 0;
-}
-.alias-name-add-row .btn {
-  flex: none;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
 }
 .alias-form-row {
   display: grid;
@@ -1443,3 +1509,145 @@ pre.preview {
 .alias-delete-all-row {
   justify-content: flex-end;
 }
+
+/* 保存・送信中の表示。処理中は画面を閉じたり二重押ししたりできないようにする */
+.busy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(51, 44, 36, 0.45);
+}
+.busy-overlay[hidden] {
+  display: none;
+}
+.busy-box {
+  width: min(320px, 100%);
+  padding: 1.4rem 1.2rem;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(51, 44, 36, 0.25);
+}
+.busy-box .fa-spinner {
+  font-size: 2rem;
+  color: var(--accent);
+}
+.busy-box p {
+  margin: 0.7rem 0 0;
+  font-weight: 700;
+}
+.busy-box .busy-note {
+  font-size: 0.9rem;
+  font-weight: 400;
+  color: var(--muted, #756a5f);
+}
+
+/* 食品マスタ方式: 材料名の選択状態と材料ごとの補足 */
+.ingredient-master-help {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+}
+.ingredient-row {
+  grid-template-columns: minmax(0, 1fr) 130px auto auto;
+  gap: 0.4rem;
+}
+.ingredient-row.sub {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px auto auto;
+}
+@media (max-width: 560px) {
+  .ingredient-row,
+  .ingredient-row.sub {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr) auto auto;
+  }
+  .ingredient-row.sub .sub-for {
+    grid-column: 1 / -1;
+  }
+}
+.ingredient-name-input.is-unconfirmed {
+  border-color: #c98a4b;
+  background: #fff8ee;
+}
+.ingredient-selection-status {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  color: #8a5a1f;
+  font-size: 0.88rem;
+}
+.ingredient-selection-status[hidden],
+.ingredient-note-field[hidden] {
+  display: none;
+}
+.ingredient-note-btn {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 8px;
+  min-height: 2.25rem;
+  align-self: center;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ingredient-note-btn.is-on {
+  border-color: #cbb28a;
+  background: #f6ecdd;
+  color: #7a5a2e;
+}
+.ingredient-note-field {
+  grid-column: 1 / -1;
+}
+.ingredient-note-field input {
+  width: 100%;
+  min-width: 0;
+}
+.ingredient-name-option-empty {
+  background: #fff8ee;
+  cursor: default;
+}
+.ingredient-note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  vertical-align: 0.12em;
+  margin-left: 0.4rem;
+  font: inherit;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  background: #f6ecdd;
+  color: #7a5a2e;
+  border: 1px solid #e3d2b4;
+  border-radius: 999px;
+  padding: 0.02rem 0.5rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ingredient-note-toggle i {
+  font-size: 0.55rem;
+  transition: transform 0.15s ease;
+}
+.ingredient-note-toggle[aria-expanded="true"] i {
+  transform: rotate(180deg);
+}
+.ingredient-note-panel {
+  padding: 0.25rem 0 0.1rem 1rem;
+  font-size: 0.92em;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.shopping-note {
+  display: block;
+  color: var(--muted);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
