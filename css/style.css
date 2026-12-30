@@ -155,6 +155,26 @@ legend {
   color: var(--accent-dark);
   border-bottom-color: var(--accent);
 }
+@media (max-width: 640px) {
+  /* スマホ幅では4タブすべてが収まるよう、均等幅で文字と余白を詰める */
+  .tabs {
+    padding: 0 0.25rem;
+    gap: 0;
+    overflow-x: hidden;
+  }
+  .tab {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    gap: 0.25rem;
+    padding: 0.55rem 0.1rem;
+    font-size: 0.85rem;
+    letter-spacing: -0.02em;
+  }
+  .tab i {
+    font-size: 0.9em;
+  }
+}
 
 .container {
   max-width: 960px;
@@ -449,25 +469,33 @@ legend {
   padding: 0.05rem 0.55rem;
 }
 
+/* 常備材料の追加は2段組み。1段目に材料名、2段目に照合名と追加ボタン。
+   材料名と照合名は同じ列に入れて、枠の横幅を揃える */
 .pantry-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 22rem) auto;
+  justify-content: start;
   gap: 0.6rem;
 }
 .pantry-input-row input {
   min-width: 0;
 }
+#pantry-input {
+  grid-column: 1;
+  grid-row: 1;
+}
+#pantry-match-input {
+  grid-column: 1;
+  grid-row: 2;
+}
 .pantry-input-row .btn {
+  grid-column: 2;
+  grid-row: 2;
   padding: 0.5rem 0.8rem;
 }
 @media (max-width: 640px) {
-  /* スマホでも材料名と照合名は同じ幅で並べ、追加ボタンは下段の右に置く */
   .pantry-input-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .pantry-input-row .btn {
-    grid-column: 1 / -1;
-    justify-self: end;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 .pantry-match {
@@ -677,6 +705,53 @@ legend {
 .day-entry .btn {
   min-width: 0;
   max-width: 100%;
+}
+/* カレンダーのその日の詳細は段組みにする。
+   1行目: レシピ名とステータス / 2行目: 時間帯・日付・詳細 /
+   3行目: 作った・買い物へ・削除。タイトルが縦に折れないよう
+   overflow-wrap: anywhere はタイトルには付けない */
+.day-panel-entry {
+  display: block;
+}
+.day-entry-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.7rem;
+  min-width: 0;
+}
+.day-entry-title {
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.day-entry-status {
+  flex: none;
+  white-space: nowrap;
+}
+.day-entry-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 7.5rem) minmax(0, 11rem) auto;
+  justify-content: start;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.day-entry-controls select,
+.day-entry-controls input {
+  width: 100%;
+}
+.day-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+@media (max-width: 640px) {
+  .day-entry-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
+    justify-content: stretch;
+  }
 }
 /* 詳細モーダルの履歴: 日付欄・時間帯欄・ステータス欄・削除を1行に並べ、
    スマホ幅では折り返して詰まらないようにする */
