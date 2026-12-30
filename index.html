@@ -134,12 +134,22 @@
               <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>前月
             </button>
             <div class="calendar-period">
-              <label class="sr-only" for="cal-month-select">表示する年月</label>
-              <select
-                id="cal-month-select"
-                class="cal-period-select cal-month-select"
-                aria-label="表示する年月"
-              ></select>
+              <span class="cal-ym">
+                <label class="sr-only" for="cal-year-select">表示する年</label>
+                <select
+                  id="cal-year-select"
+                  class="cal-period-select cal-year-select"
+                  aria-label="表示する年"
+                ></select
+                ><span class="cal-ym-suffix" aria-hidden="true">年</span>
+                <label class="sr-only" for="cal-month-select">表示する月</label>
+                <select
+                  id="cal-month-select"
+                  class="cal-period-select cal-month-select"
+                  aria-label="表示する月"
+                ></select
+                ><span class="cal-ym-suffix" aria-hidden="true">月</span>
+              </span>
               <label class="sr-only" for="cal-week-select">表示する週</label>
               <select
                 id="cal-week-select"

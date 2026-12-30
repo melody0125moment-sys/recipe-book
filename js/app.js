@@ -1957,9 +1957,9 @@ function parseDateValue(value) {
   );
   return toDateStr(date) === value ? date : null;
 }
-// 年月プルダウンの選択肢。現在を中心に前後数年分を用意し、
+// 年プルダウンの選択肢。現在を中心に前後数年分を用意し、
 // 表示中・基準日・予定／記録データが範囲外ならその分だけ広げる。
-function calendarMonthOptions({
+function calendarYearOptions({
   now = new Date(),
   displayYear,
   cursorYear,
@@ -1975,14 +1975,7 @@ function calendarMonthOptions({
   const minYear = Math.min(...years);
   const maxYear = Math.max(...years);
   const options = [];
-  for (let year = minYear; year <= maxYear; year += 1) {
-    for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
-      options.push({
-        value: monthValue(year, monthIndex),
-        label: `${year}年${monthIndex + 1}月`,
-      });
-    }
-  }
+  for (let y = minYear; y <= maxYear; y += 1) options.push(y);
   return options;
 }
 function weekRangeLabel(start, selectedYear, selectedMonthIndex) {
@@ -2032,21 +2025,24 @@ function calendarDisplayMonth() {
   );
 }
 function renderCalendarPeriodControls(week, year, monthIndex, weekStart) {
+  const yearSelect = $("cal-year-select");
   const monthSelect = $("cal-month-select");
   const weekSelect = $("cal-week-select");
-  if (!monthSelect || !weekSelect) return;
+  if (!yearSelect || !monthSelect || !weekSelect) return;
 
-  monthSelect.innerHTML = calendarMonthOptions({
+  yearSelect.innerHTML = calendarYearOptions({
     displayYear: year,
     cursorYear: state.calCursor.getFullYear(),
     plans: state.data.plans,
   })
-    .map(
-      (option) =>
-        `<option value="${option.value}">${esc(option.label)}</option>`,
-    )
+    .map((y) => `<option value="${y}">${y}</option>`)
     .join("");
-  monthSelect.value = monthValue(year, monthIndex);
+  yearSelect.value = String(year);
+
+  monthSelect.innerHTML = Array.from({ length: 12 }, (_, i) => i + 1)
+    .map((m) => `<option value="${m}">${m}</option>`)
+    .join("");
+  monthSelect.value = String(monthIndex + 1);
 
   weekSelect.hidden = !week;
   if (week) {
@@ -2058,6 +2054,12 @@ function renderCalendarPeriodControls(week, year, monthIndex, weekStart) {
       .join("");
     weekSelect.value = toDateStr(weekStart);
   }
+}
+function selectCalendarYearMonth() {
+  const year = Number($("cal-year-select").value);
+  const month = Number($("cal-month-select").value);
+  if (!Number.isInteger(year) || month < 1 || month > 12) return;
+  selectCalendarMonth(monthValue(year, month - 1));
 }
 function selectCalendarMonth(value) {
   const selected = parseMonthValue(value);
@@ -3028,9 +3030,8 @@ function init() {
 
   $("cal-prev").addEventListener("click", () => moveCalendar(-1));
   $("cal-next").addEventListener("click", () => moveCalendar(1));
-  $("cal-month-select").addEventListener("change", (e) =>
-    selectCalendarMonth(e.target.value),
-  );
+  $("cal-year-select").addEventListener("change", selectCalendarYearMonth);
+  $("cal-month-select").addEventListener("change", selectCalendarYearMonth);
   $("cal-week-select").addEventListener("change", (e) =>
     selectCalendarWeek(e.target.value),
   );
@@ -3301,7 +3302,7 @@ if (typeof module !== "undefined" && module.exports) {
     weekTitle,
     monthValue,
     parseMonthValue,
-    calendarMonthOptions,
+    calendarYearOptions,
     weekRangeLabel,
     weeksForMonth,
     applyRecipeLocal,
