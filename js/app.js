@@ -482,6 +482,22 @@ const state = {
 // 保存時にGASへアップロードするか、モックではそのまま photoUrl に入れる。
 let pendingPhoto = null; // { dataUrl, mimeType, name, bytes } | null
 
+// プライベートIPアドレスか（同じWi-FiでPCのローカルサーバーを
+// スマホ実機から開く場合も開発環境として扱うため）。
+// 対象: 192.168.x.x / 10.x.x.x / 172.16.x.x〜172.31.x.x
+function isPrivateIpHost(host) {
+  const parts = String(host || "").split(".");
+  if (parts.length !== 4) return false;
+  const octets = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : NaN));
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+    return false;
+  const [a, b] = octets;
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
 function detectEnv() {
   const override = localStorage.getItem(LS.envOverride) || "auto";
   if (override === "dev" || override === "prod") return override;
@@ -490,10 +506,16 @@ function detectEnv() {
     location.protocol === "file:" ||
     host === "localhost" ||
     host === "127.0.0.1" ||
-    host === ""
+    host === "" ||
+    isPrivateIpHost(host)
   )
     return "dev";
   return "prod";
+}
+// shopping-memo側に開発環境が無いため、開発環境からの実送信は
+// 名前に「テスト」を含むフォルダ宛てだけ許可する（誤送信防止）。
+function isTestFolderName(name) {
+  return String(name || "").includes("テスト");
 }
 function gasUrlFor(env) {
   return (
@@ -659,53 +681,153 @@ async function loadData() {
   renderAll();
 }
 
+/* ---------- 保存後のローカル反映 ----------
+   GASは1往復に数秒かかるため、保存のたびに loadData() で
+   全データをGETし直すと体感がかなり遅くなる。
+   そのため保存成功後は、送った内容を state.data へその場で反映して
+   呼び出し側の renderAll() で描き直す（全取得は初回・設定変更時のみ）。
+   失敗時はローカルを変更しないので、画面とシートがずれることはない。
+   通信が途中で切れて成否が分からない場合は、再読み込みで整合を取る。 */
+function applyRecipeLocal(recipe, res) {
+  const r = res || {};
+  const saved = {
+    id: String(r.id || recipe.id || ""),
+    title: String(recipe.title || ""),
+    url: String(recipe.url || ""),
+    photoUrl: String(recipe.photoUrl || ""),
+    type: String(recipe.type || "その他"),
+    tags: (recipe.tags || []).map(String),
+    timeMin:
+      recipe.timeMin === "" || recipe.timeMin == null
+        ? ""
+        : Number(recipe.timeMin),
+    memo: String(recipe.memo || ""),
+    author: String(recipe.author || ""),
+    servings: Number(recipe.servings) > 0 ? Number(recipe.servings) : 2,
+    createdAt: String(r.createdAt || recipe.createdAt || todayStr()),
+    ingredients: (recipe.ingredients || []).map((ing) => ({
+      id: String(ing.id || ""),
+      kind: String(ing.kind || "main"),
+      name: String(ing.name || ""),
+      amount: String(ing.amount || ""),
+      subForId: String(ing.subForId || ""),
+    })),
+  };
+  const idx = state.data.recipes.findIndex((x) => x.id === saved.id);
+  if (idx >= 0) state.data.recipes[idx] = saved;
+  else state.data.recipes.unshift(saved);
+  return saved;
+}
+function applyDeleteRecipeLocal(id) {
+  state.data.recipes = state.data.recipes.filter((r) => r.id !== id);
+  state.data.plans = state.data.plans.filter((p) => p.recipeId !== id);
+}
+function applyPlanLocal(plan, res) {
+  const saved = {
+    id: String((res && res.id) || plan.id || ""),
+    recipeId: String(plan.recipeId || ""),
+    date: String(plan.date || ""),
+    status: String(plan.status || "planned"),
+    memo: String(plan.memo || ""),
+    meal: String(plan.meal || ""),
+  };
+  const idx = state.data.plans.findIndex((x) => x.id === saved.id);
+  if (idx >= 0) state.data.plans[idx] = saved;
+  else state.data.plans.push(saved);
+  return saved;
+}
+function applyDeletePlanLocal(id) {
+  state.data.plans = state.data.plans.filter((p) => p.id !== id);
+}
+function applyPantryLocal(name, matchName, low, res) {
+  const r = res || {};
+  const finalName = String(r.name || name || "").trim();
+  const finalMatch = String(r.matchName || matchName || "").trim();
+  const finalLow =
+    r.low !== undefined ? !!r.low : low !== undefined ? !!low : undefined;
+  const existing = (state.data.pantry || []).find(
+    (item) =>
+      isSamePantryItem(item, finalName, finalMatch) ||
+      // 旧データ（照合名なし）やGAS側で照合名が補われた場合は名前でも拾う
+      (pantryItemName(item).trim() === finalName &&
+        !String((item && item.matchName) || "").trim()),
+  );
+  if (existing && typeof existing !== "object") {
+    // 旧形式（文字列だけ）の常備材料はオブジェクトに置き換える
+    const idx = state.data.pantry.indexOf(existing);
+    const item = {
+      name: finalName,
+      matchName: finalMatch,
+      createdAt: String(r.createdAt || todayStr()),
+      low: !!finalLow,
+    };
+    if (idx >= 0) state.data.pantry[idx] = item;
+    return item;
+  }
+  if (existing && typeof existing === "object") {
+    existing.name = finalName;
+    if (finalMatch) existing.matchName = finalMatch;
+    if (finalLow !== undefined) existing.low = finalLow;
+    if (r.createdAt && !existing.createdAt) existing.createdAt = r.createdAt;
+    return existing;
+  }
+  const item = {
+    name: finalName,
+    matchName: finalMatch,
+    createdAt: String(r.createdAt || todayStr()),
+    low: !!finalLow,
+  };
+  state.data.pantry.push(item);
+  return item;
+}
+function applyDeletePantryLocal(name, matchName) {
+  state.data.pantry = state.data.pantry.filter(
+    (item) => !isSamePantryItem(item, name, matchName),
+  );
+}
+
 async function apiSaveRecipe(recipe) {
   assertEnvWritable();
   if (state.isMock) {
-    const idx = state.data.recipes.findIndex((r) => r.id === recipe.id);
-    if (idx >= 0) state.data.recipes[idx] = recipe;
-    else state.data.recipes.unshift(recipe);
+    applyRecipeLocal(recipe);
     saveMock();
-    return { ok: true };
+    return { ok: true, id: recipe.id };
   }
   const res = await gasPost("saveRecipe", { recipe });
-  await loadData();
+  applyRecipeLocal(recipe, res);
   return res;
 }
 async function apiDeleteRecipe(id) {
   assertEnvWritable();
   if (state.isMock) {
-    state.data.recipes = state.data.recipes.filter((r) => r.id !== id);
-    state.data.plans = state.data.plans.filter((p) => p.recipeId !== id);
+    applyDeleteRecipeLocal(id);
     saveMock();
     return { ok: true };
   }
   const res = await gasPost("deleteRecipe", { id });
-  await loadData();
+  applyDeleteRecipeLocal(id);
   return res;
 }
 async function apiSavePlan(plan) {
   assertEnvWritable();
   if (state.isMock) {
-    const idx = state.data.plans.findIndex((p) => p.id === plan.id);
-    if (idx >= 0) state.data.plans[idx] = plan;
-    else state.data.plans.push(plan);
+    applyPlanLocal(plan);
     saveMock();
-    return { ok: true };
+    return { ok: true, id: plan.id };
   }
   const res = await gasPost("savePlan", { plan });
-  await loadData();
+  applyPlanLocal(plan, res);
   return res;
 }
 async function apiDeletePlan(id) {
   assertEnvWritable();
   if (state.isMock) {
-    state.data.plans = state.data.plans.filter((p) => p.id !== id);
+    applyDeletePlanLocal(id);
     saveMock();
     return { ok: true };
   }
   const res = await gasPost("deletePlan", { id });
-  await loadData();
+  applyDeletePlanLocal(id);
   return res;
 }
 
@@ -721,26 +843,14 @@ async function apiSavePantry(name, matchName, low) {
   assertEnvWritable();
   const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
-    const existing = state.data.pantry.find((item) =>
-      isSamePantryItem(item, name, match),
-    );
-    if (existing) {
-      if (low !== undefined) existing.low = !!low;
-    } else {
-      state.data.pantry.push({
-        name,
-        matchName: match,
-        createdAt: todayStr(),
-        low: !!low,
-      });
-    }
+    applyPantryLocal(name, match, low);
     saveMock();
     return { ok: true };
   }
   const payload = { name, matchName: match };
   if (low !== undefined) payload.low = !!low;
   const res = await gasPost("savePantry", payload);
-  await loadData();
+  applyPantryLocal(name, match, low, res);
   return res;
 }
 async function apiSetPantryLow(name, matchName, low) {
@@ -754,7 +864,12 @@ async function apiSaveSettings(settings) {
     return { ok: true, settings: state.data.settings };
   }
   const res = await gasPost("saveSettings", { settings });
-  state.data.settings = { ...(state.data.settings || {}), ...settings };
+  // GAS応答には保存した分だけが入るので、既存設定へマージする
+  state.data.settings = {
+    ...(state.data.settings || {}),
+    ...settings,
+    ...((res && res.settings) || {}),
+  };
   return res;
 }
 async function loadShoppingFolders() {
@@ -778,9 +893,14 @@ async function apiSendPantryLow(name, matchName) {
     folderId: settings.pantryFolderId || "",
     folderName: settings.pantryFolderName || "",
   };
-  // 開発環境・モックでは実送信しない（プレビューのみ）
-  if (state.env === "dev" || state.isMock) {
+  // サンプルモードでは実送信しない（プレビューのみ）。
+  // 開発環境では、名前に「テスト」を含むフォルダ宛てだけ実送信を許可し、
+  // それ以外は止めてプレビュー表示にする（GAS側でも同じガードがある）。
+  if (state.isMock) {
     return { ok: true, preview: true, ...payload };
+  }
+  if (state.env === "dev" && !isTestFolderName(payload.folderName)) {
+    return { ok: true, preview: true, devGuard: true, ...payload };
   }
   return gasPost("sendPantryLow", payload);
 }
@@ -788,14 +908,12 @@ async function apiDeletePantry(name, matchName) {
   assertEnvWritable();
   const match = String(matchName || "").trim() || deriveMatchName(name);
   if (state.isMock) {
-    state.data.pantry = state.data.pantry.filter(
-      (item) => !isSamePantryItem(item, name, match),
-    );
+    applyDeletePantryLocal(name, match);
     saveMock();
     return { ok: true };
   }
   const res = await gasPost("deletePantry", { name, matchName: match });
-  await loadData();
+  applyDeletePantryLocal(name, match);
   return res;
 }
 
@@ -865,8 +983,6 @@ function renderEnvBadge() {
   const badge = $("env-badge");
   badge.textContent = "開発";
   badge.hidden = !isDev;
-  $("dev-banner").hidden = !isDev;
-  document.body.classList.toggle("dev-env", isDev);
   $("mode-badge").hidden = !state.isMock;
 }
 function allIngredientNames() {
@@ -1123,7 +1239,7 @@ function openDetail(id) {
     : '<p class="muted">まだ記録がありません。</p>';
 
   $("detail-body").innerHTML = `
-    ${recipe.photoUrl ? `<img class="detail-photo" src="${esc(recipe.photoUrl)}" alt="">` : ""}
+    ${recipe.photoUrl ? `<img class="detail-photo" src="${esc(recipe.photoUrl)}" alt="" decoding="async">` : ""}
     <h2 style="margin-top:.8rem">${esc(recipe.title)}</h2>
     <div class="card-meta">
       <span>${esc(recipe.type || "")}</span>
@@ -1853,6 +1969,17 @@ function sortByShoppingKind(list, getKind) {
     .map((x) => x.item);
 }
 
+// 送信ボタンの文言。開発環境では名前に「テスト」を含むフォルダ宛てだけ
+// 実送信できるため、選んでいるフォルダで文言を変える。
+function shoppingSendButtonLabel(folderName) {
+  if (state.isMock) return "プレビューする";
+  if (state.env === "dev")
+    return isTestFolderName(folderName)
+      ? "テストフォルダへ送信する"
+      : "プレビューする";
+  return "送信する";
+}
+
 async function openShopping(recipeId) {
   const recipe = recipeById(recipeId);
   if (!recipe) return;
@@ -1907,7 +2034,7 @@ async function openShopping(recipeId) {
   body.innerHTML = `
     <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）の材料を送ります。分量は換算せず、そのまま送ります。常備材料は最初からチェックを外してあります。家にあるものもチェックを外してください。サブ材料・＋α材料は必要なものだけチェックしてください。</p>
     ${state.envMismatch ? `<p class="env-warning">${esc(envMismatchMessage())}</p>` : ""}
-    ${state.env === "dev" ? '<p class="status-msg">開発環境のため、実際には送信せずプレビューだけ表示します。</p>' : ""}
+    ${state.env === "dev" && !state.isMock ? '<p class="status-msg">開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。それ以外のフォルダ宛ては送信を止めて、プレビューだけ表示します。</p>' : ""}
     ${folderNote ? `<p class="muted">${esc(folderNote)}</p>` : ""}
     <label class="field">送り先フォルダ
       <select id="shopping-folder">
@@ -1919,13 +2046,25 @@ async function openShopping(recipeId) {
     </label>
     <div>${itemsHtml || '<p class="muted">材料が登録されていません。</p>'}</div>
     <div class="btn-row">
-      <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>${state.env === "dev" ? "プレビューする" : "送信する"}</button>
+      <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span id="shopping-send-label">${esc(shoppingSendButtonLabel(folders.length ? folders[0].name : ""))}</span></button>
       <button class="btn" type="button" data-close="shopping"><i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル</button>
     </div>
     <div id="shopping-result"></div>
   `;
   bindCloseButtons(body);
   $("shopping-send").addEventListener("click", () => sendShopping(false));
+  const folderSelect = $("shopping-folder");
+  if (folderSelect) {
+    folderSelect.addEventListener("change", () => {
+      const label = $("shopping-send-label");
+      if (label)
+        label.textContent = shoppingSendButtonLabel(
+          folderSelect.selectedOptions[0]
+            ? folderSelect.selectedOptions[0].textContent
+            : "",
+        );
+    });
+  }
 }
 
 async function sendShopping(force) {
@@ -1999,9 +2138,19 @@ async function sendShopping(force) {
     return;
   }
 
-  // 開発環境・モックでは実送信しない（プレビューのみ）
-  if (state.env === "dev" || state.isMock) {
-    result.innerHTML = `<h3>送信プレビュー（実際には送っていません）</h3>
+  // サンプルモードでは実送信しない（プレビューのみ）。
+  // 開発環境では、名前に「テスト」を含むフォルダ宛てだけ実送信を許可し、
+  // それ以外は止めてエラーとプレビューを表示する（GAS側でも同じガード）。
+  const devGuard =
+    !state.isMock &&
+    state.env === "dev" &&
+    !isTestFolderName(payload.folderName);
+  if (state.isMock || devGuard) {
+    result.innerHTML = `${
+      devGuard
+        ? `<p class="status-msg">送信エラー: 開発環境では名前に「テスト」を含むフォルダへだけ実際に送信できます。「${esc(payload.folderName || "(未選択)")}」は対象外のため、送信を止めました。テスト用フォルダを選ぶと実際に送信できます。</p>`
+        : ""
+    }<h3>送信プレビュー（実際には送っていません）</h3>
       <pre class="preview">${esc(
         `フォルダ: ${payload.folderName || "(未選択)"}\nレシピ: ${payload.title}（材料ごとにメモを作成）\n` +
           items
@@ -2024,7 +2173,7 @@ async function sendShopping(force) {
     }
     if (res.preview) {
       result.innerHTML =
-        '<p class="status-msg">GAS側が開発モード（ENV=dev）のため、送信は行われませんでした。</p>';
+        '<p class="status-msg">GAS側（ENV=dev）で送信が止められました。開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。</p>';
       return;
     }
     result.innerHTML = `<p class="status-msg">送信しました（${esc(res.itemCount != null ? res.itemCount : items.length)}件）。shopping-memoで確認してください。</p>`;
@@ -2124,10 +2273,10 @@ function renderPantry() {
           const lowLabel = low
             ? '<span class="pantry-low-label">なくなりそう</span>'
             : "";
-          const warnLabel = low
+          const toggleLabel = low
             ? `${name}を十分に戻す`
-            : `${name}をなくなりそうにする`;
-          return `<span class="chip static${low ? " is-low" : ""}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-warn" data-pantry-low="${idx}" aria-label="${esc(warnLabel)}" aria-pressed="${low}" title="${esc(warnLabel)}" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
+            : `${name}を補充リストに入れる`;
+          return `<span class="chip static${low ? " is-low" : ""}">${esc(name)}${matchNote}${lowLabel}<button type="button" class="chip-low" data-pantry-low="${idx}" aria-label="${esc(toggleLabel)}" aria-pressed="${low}" title="${esc(toggleLabel)}" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-cart-plus" aria-hidden="true"></i></button><button type="button" class="chip-x" data-pantry-remove="${idx}" aria-label="${esc(name)}を常備材料から削除" style="border:none;background:none;cursor:pointer"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`;
         })
         .join("")
     : '<span class="muted">まだ登録がありません。</span>';
@@ -2164,7 +2313,7 @@ function renderPantryLowMsg() {
     const { name } = state.pantryFolderPrompt;
     const options = state.folderOptions || [];
     html += `<div class="pantry-low-box status-msg">
-      <p>「${esc(name)}」をなくなりそうにしました。送り先の補充先フォルダが未設定です。フォルダを選んでください（設定画面でも変更できます）。</p>
+      <p>「${esc(name)}」を補充リストに入れます。送り先の補充先フォルダが未設定です。フォルダを選んでください（設定画面でも変更できます）。</p>
       <label class="field">補充先フォルダ
         <select id="pantry-prompt-folder">
           <option value="">フォルダを選んでください</option>
@@ -2183,8 +2332,8 @@ function renderPantryLowMsg() {
   }
   (state.pantrySendErrors || []).forEach((e, i) => {
     html += `<div class="pantry-low-box status-msg">
-      <p>「${esc(e.name)}」の送信に失敗しました（${esc(e.message)}）。「なくなりそう」の状態は保持しています。</p>
-      <div class="btn-row"><button class="btn btn-primary" type="button" data-pantry-resend="${i}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>再送する</button></div>
+      <p>「${esc(e.name)}」を補充リストに入れられませんでした（${esc(e.message)}）。「なくなりそう」の状態は保持しています。</p>
+      <div class="btn-row"><button class="btn btn-primary" type="button" data-pantry-resend="${i}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i>もう一度試す</button></div>
     </div>`;
   });
   box.innerHTML = html;
@@ -2247,12 +2396,13 @@ async function sendPantryLowWithFeedback(name, matchName) {
       (e) => !(e.name === name && e.matchName === matchName),
     );
     if (res.preview) {
-      state.pantryLowMsg =
-        `送信プレビュー（実際には送っていません）: フォルダ「${settings.pantryFolderName || res.folderName || "(未選択)"}」へ「${name}」（常備材料の補充・重要度：高）を送ります。`;
+      state.pantryLowMsg = res.devGuard
+        ? `送信プレビュー（実際には送っていません）: 開発環境では名前に「テスト」を含むフォルダへだけ実際に送信できます。補充先「${settings.pantryFolderName || res.folderName || "(未選択)"}」は対象外のため、「${name}」は補充リストに入れていません。`
+        : `送信プレビュー（実際には送っていません）: フォルダ「${settings.pantryFolderName || res.folderName || "(未選択)"}」の補充リストへ「${name}」（常備材料の補充・重要度：高）を入れます。`;
     } else if (res.alreadyExists) {
-      state.pantryLowMsg = `「${name}」は既に補充先フォルダにあるため、重複追加しませんでした。`;
+      state.pantryLowMsg = `「${name}」は既に補充リストに入っているため、重複追加しませんでした。`;
     } else {
-      state.pantryLowMsg = `「${name}」を補充先フォルダへ送りました。shopping-memoで確認してください。`;
+      state.pantryLowMsg = `「${name}」を補充リストに入れました。shopping-memoで確認してください。`;
     }
   } catch (err) {
     state.pantryLowMsg = "";
@@ -2737,6 +2887,14 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeGasEnv,
     checkEnvMismatch,
     checkProdMock,
+    isPrivateIpHost,
+    isTestFolderName,
+    applyRecipeLocal,
+    applyDeleteRecipeLocal,
+    applyPlanLocal,
+    applyDeletePlanLocal,
+    applyPantryLocal,
+    applyDeletePantryLocal,
     dataUrlBytes,
     MEALS,
     SEED_ALIASES,

@@ -90,21 +90,6 @@ legend {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.dev-banner {
-  padding: 0.35rem 1rem;
-  background: repeating-linear-gradient(
-    45deg,
-    #b4552d,
-    #b4552d 16px,
-    #9c4523 16px,
-    #9c4523 32px
-  );
-  color: #fff;
-  font-size: 1rem;
-  font-weight: 800;
-  letter-spacing: 0.35em;
-  text-align: center;
-}
 .env-badge {
   font-size: 0.95rem;
   font-weight: 800;
@@ -290,20 +275,20 @@ legend {
   color: inherit;
   opacity: 0.7;
 }
-.chip .chip-warn {
+.chip .chip-low {
   margin-left: 0.35rem;
   color: inherit;
   opacity: 0.45;
 }
-.chip .chip-warn:hover,
-.chip .chip-warn:focus-visible {
+.chip .chip-low:hover,
+.chip .chip-low:focus-visible {
   opacity: 0.9;
 }
 .chip.is-low {
   background: #fff3cd;
   border-color: #e6c65c;
 }
-.chip.is-low .chip-warn {
+.chip.is-low .chip-low {
   color: #b8860b;
   opacity: 1;
 }

@@ -19,7 +19,6 @@
   </head>
   <body>
     <header class="app-header">
-      <div id="dev-banner" class="dev-banner" hidden>開発環境</div>
       <div class="header-inner">
         <div class="title-wrap">
           <h1>Recipe Book</h1>
@@ -94,7 +93,7 @@
           <h2>常備材料</h2>
           <p class="muted">
             いつも家にある材料を登録すると、揃っているレシピに「ありものでOK」が付きます。
-            警告アイコンで「なくなりそう」にすると、設定した補充先へ送られます。
+            カート＋アイコンで「なくなりそう」にすると、設定した補充先の補充リストに入ります。
           </p>
           <div class="pantry-input-row">
             <input
@@ -173,7 +172,7 @@
           <h2>接続設定</h2>
           <p class="muted">
             GASのURLはこの端末にだけ保存され、GitHubには入りません。ローカル（localhost
-            / ファイル）では開発用、公開サイトでは本番用を自動で使います。
+            / ファイル / 同じWi-Fi内のプライベートIP）では開発用、公開サイトでは本番用を自動で使います。
           </p>
           <label class="field"
             >環境の切り替え
@@ -215,8 +214,9 @@
         <div class="card">
           <h2>常備材料の補充先</h2>
           <p class="muted">
-            「なくなりそう」にした常備材料の送り先フォルダです。
+            「なくなりそう」にした常備材料を入れる補充リストのフォルダです。
             この設定はスプレッドシートに保存され、端末が変わっても共通です。
+            開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。
           </p>
           <label class="field"
             >補充先フォルダ

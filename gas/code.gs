@@ -7,7 +7,9 @@
  * 3. 関数 setupSheets を1回実行して、シートと見出し・別名初期データを作る
  * 4. プロジェクトの設定 > スクリプトプロパティに以下を設定する
  *    - ENV : 開発用は "dev"、本番用は "prod"
- *    - SHOPPING_GAS_URL : shopping-memo の GAS WebアプリURL（本番用のみでOK）
+ *    - SHOPPING_GAS_URL : shopping-memo の GAS WebアプリURL
+ *      （開発用・本番用の両方に設定する。開発用はフォルダ一覧の取得と、
+ *        名前に「テスト」を含むフォルダへの送信テストに必要）
  *    - SHOPPING_OWNER_ID : shopping-memo 側で必要な場合のみ（任意）
  * 5. デプロイ > 新しいデプロイ > ウェブアプリ
  *    （実行ユーザー: 自分 / アクセスできるユーザー: 全員）
@@ -352,9 +354,21 @@ function upsertRow_(name, id, rowValues) {
 function deleteRowsWhere_(name, columnIndex, value) {
   var sheet = sheet_(name);
   var values = sheet.getDataRange().getValues();
-  for (var i = values.length - 1; i >= 1; i--) {
-    if (String(values[i][columnIndex]) === String(value))
-      sheet.deleteRow(i + 1);
+  // 対象行を集め、連続している分はまとめて消す
+  // （deleteRowを1行ずつ呼ぶと材料が多いレシピで遅くなるため）
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][columnIndex]) === String(value)) rows.push(i + 1);
+  }
+  for (var j = rows.length - 1; j >= 0; ) {
+    var end = rows[j];
+    var start = end;
+    while (j > 0 && rows[j - 1] === start - 1) {
+      j--;
+      start = rows[j];
+    }
+    sheet.deleteRows(start, end - start + 1);
+    j--;
   }
 }
 
@@ -465,8 +479,9 @@ function saveRecipe_(payload) {
   ]);
   deleteRowsWhere_("ingredients", 1, id); // recipeId列
   var sheet = sheet_("ingredients");
-  (r.ingredients || []).forEach(function (ing, idx) {
-    sheet.appendRow([
+  // 材料はappendRowを繰り返さず、まとめて1回で書き込む（高速化）
+  var ingredientRows = (r.ingredients || []).map(function (ing, idx) {
+    return [
       ing.id || Utilities.getUuid(),
       id,
       ing.kind || "main",
@@ -474,9 +489,20 @@ function saveRecipe_(payload) {
       ing.amount || "",
       ing.subForId || "",
       idx,
-    ]);
+    ];
   });
-  return { ok: true, id: id };
+  if (ingredientRows.length) {
+    sheet
+      .getRange(sheet.getLastRow() + 1, 1, ingredientRows.length, 7)
+      .setValues(ingredientRows);
+  }
+  // フロントは保存後に全件再取得しないため、確定した日付を応答に含める
+  return {
+    ok: true,
+    id: id,
+    createdAt: r.createdAt || today,
+    updatedAt: today,
+  };
 }
 
 function deleteRecipe_(payload) {
@@ -485,7 +511,7 @@ function deleteRecipe_(payload) {
   deleteRowsWhere_("recipes", 0, id);
   deleteRowsWhere_("ingredients", 1, id);
   deleteRowsWhere_("plans", 1, id);
-  return { ok: true };
+  return { ok: true, id: id };
 }
 
 /* ---------- 予定・記録 ---------- */
@@ -506,7 +532,7 @@ function savePlan_(payload) {
 function deletePlan_(payload) {
   if (!payload.id) throw new Error("idがありません");
   deleteRowsWhere_("plans", 0, payload.id);
-  return { ok: true };
+  return { ok: true, id: payload.id };
 }
 
 /* ---------- 常備材料 ---------- */
@@ -558,6 +584,7 @@ function savePantry_(payload) {
       ok: true,
       name: name,
       matchName: matchName || rowMatch,
+      createdAt: dateStr_(values[i][1]),
       low: hasLow
         ? !!payload.low
         : parseLow_(lowCol >= 0 ? values[i][lowCol] : ""),
@@ -570,6 +597,7 @@ function savePantry_(payload) {
     ok: true,
     name: name,
     matchName: matchName,
+    createdAt: today,
     low: hasLow ? !!payload.low : false,
     duplicate: false,
   };
@@ -622,7 +650,13 @@ function saveSettings_(payload) {
       values.push([key, value]);
     }
   });
-  return { ok: true, settings: readSettings_() };
+  // 保存した分だけ返す（フロントが既存設定へマージする）。
+  // 全件読み直しを避けて応答を速くするため。
+  var saved = {};
+  Object.keys(incoming).forEach(function (key) {
+    saved[key] = String(incoming[key] == null ? "" : incoming[key]);
+  });
+  return { ok: true, settings: saved };
 }
 
 /* ---------- 写真アップロード（Googleドライブ） ---------- */
@@ -751,6 +785,22 @@ function shoppingUrl_() {
     throw new Error("スクリプトプロパティ SHOPPING_GAS_URL が未設定です");
   return url;
 }
+// shopping-memo側に開発環境が無いため、開発環境（ENV=dev）からの実送信は
+// 名前に「テスト」を含むフォルダ宛てだけ許可する（誤送信防止のGAS側ガード）。
+// 判定は payload の folderName で行い、渡っていない場合は止める。
+function isTestFolderName_(name) {
+  return String(name || "").indexOf("テスト") >= 0;
+}
+function assertShoppingSendAllowed_(folderName) {
+  if (prop_("ENV") === "dev" && !isTestFolderName_(folderName)) {
+    throw new Error(
+      "開発環境では、名前に「テスト」を含むフォルダへだけ実際に送信できます。" +
+        "送り先「" +
+        (String(folderName || "").trim() || "(フォルダ名なし)") +
+        "」は対象外のため、送信を止めました。",
+    );
+  }
+}
 function shoppingGet_() {
   var res = UrlFetchApp.fetch(shoppingUrl_(), { muteHttpExceptions: true });
   var data = JSON.parse(res.getContentText());
@@ -869,10 +919,8 @@ function sendToShopping_(payload) {
   if (!items.length) throw new Error("送る材料がありません");
   var title = String(payload.title || "レシピ").trim();
 
-  // 開発環境では実送信しない（二重ガードのGAS側）
-  if (prop_("ENV") === "dev") {
-    return { ok: true, preview: true, title: title, itemCount: items.length };
-  }
+  // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）
+  assertShoppingSendAllowed_(payload.folderName);
 
   // 同じレシピの材料が既に送られていないか確認する
   // （新形式: noteに「レシピ：タイトル」、旧形式: レシピ名のメモ自体）
@@ -919,18 +967,9 @@ function sendPantryLow_(payload) {
     );
   var note = "常備材料の補充";
 
-  // 開発環境では実送信しない（二重ガードのGAS側）
-  if (prop_("ENV") === "dev") {
-    return {
-      ok: true,
-      preview: true,
-      title: name,
-      folderId: folderId,
-      folderName: folderName,
-      itemName: name,
-      priority: "高",
-    };
-  }
+  // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）。
+  // 判定は payload の folderName で行う（設定値へのフォールバックでは判定しない）。
+  assertShoppingSendAllowed_(payload.folderName);
 
   var data = shoppingGet_();
   var memos = data.memos || [];
