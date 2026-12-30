@@ -2343,6 +2343,34 @@ function renderPantryFolderSetting() {
   select.value = currentId;
 }
 
+/* ---------- Enterキーによる暗黙送信の防止 ---------- */
+// レシピ登録・編集フォームは入力項目が多く、入力欄でEnterを押しただけで
+// ブラウザの暗黙送信（implicit submission）が走ると、途中までの内容で
+// 保存されて画面が閉じてしまう。そのため、textarea（メモ欄の改行）以外の
+// 入力欄・プルダウンでのEnterは送信させない。
+// IME変換中のEnter（変換確定）でも、ブラウザによっては送信が走ることが
+// あるため、isComposing の場合も含めて止める。
+// 保存ボタン自体にフォーカスがあるときのEnter / Spaceは、通常の
+// ボタン操作としてそのまま通す（BUTTON要素は対象外）。
+function preventEnterSubmit(form) {
+  if (!form) return;
+  form.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const target = e.target;
+    if (!target || target.tagName === "TEXTAREA") return;
+    if (target.tagName === "BUTTON") return;
+    if (target.tagName === "INPUT") {
+      const type = (target.type || "text").toLowerCase();
+      // ボタン類・ファイル選択はEnterでの操作を妨げない
+      if (["submit", "button", "reset", "image", "file"].includes(type))
+        return;
+    } else if (target.tagName !== "SELECT") {
+      return;
+    }
+    e.preventDefault();
+  });
+}
+
 /* ---------- 初期化 ---------- */
 function init() {
   $("filter-type").innerHTML =
@@ -2492,6 +2520,8 @@ function init() {
         "取得できませんでした（" + err.message + "）。手入力してください。";
     }
   });
+  // 入力欄でのEnterでは保存されないようにする（保存は「保存する」ボタンから）
+  preventEnterSubmit($("recipe-form"));
   $("recipe-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const recipe = collectFormRecipe();
