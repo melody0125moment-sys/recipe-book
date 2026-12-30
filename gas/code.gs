@@ -4,7 +4,7 @@
  * 使い方:
  * 1. スプレッドシートを開き、拡張機能 > Apps Script を開く
  * 2. このファイルの内容を丸ごと貼り付ける（既存コードは全て消してから）
- * 3. 関数 setupSheets を1回実行して、シートと見出し・別名初期データを作る
+ * 3. 関数 setupSheets を1回実行して、シートと見出しを作る
  * 4. プロジェクトの設定 > スクリプトプロパティに以下を設定する
  *    - ENV : 開発用は "dev"、本番用は "prod"
  *    - SHOPPING_GAS_URL : shopping-memo の GAS WebアプリURL
@@ -47,7 +47,11 @@ var SHEETS = {
     "servings",
   ],
   ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "sort"],
-  aliases: ["canonical", "aliases"],
+  // aliases: canonical=代表表記, aliases=同列の別名（カンマ区切り）,
+  // parent=親項目の代表表記, category=カテゴリ。
+  // parent / category は既存シートのデータがずれないよう末尾に追加する。
+  // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
+  aliases: ["canonical", "aliases", "parent", "category"],
   plans: [
     "id",
     "recipeId",
@@ -72,58 +76,6 @@ var SHEETS = {
   settings: ["key", "value"],
 };
 
-// 別名表の初期データ（アプリ側 SEED_ALIASES と同じ内容）
-var SEED_ALIASES = [
-  ["ねぎ", "葱,ネギ,青ねぎ,青葱,小ねぎ,万能ねぎ"],
-  ["長ねぎ", "長葱,白ねぎ,白葱"],
-  ["玉ねぎ", "玉葱,たまねぎ,タマネギ,オニオン"],
-  ["にんじん", "人参,ニンジン,キャロット"],
-  ["じゃがいも", "馬鈴薯,ジャガイモ,ポテト"],
-  ["さつまいも", "薩摩芋,サツマイモ"],
-  ["たまご", "鶏卵,卵,玉子,タマゴ"],
-  ["鶏もも肉", "鶏モモ肉,とりもも肉,チキンもも"],
-  ["鶏むね肉", "鶏ムネ肉,鶏胸肉,とりむね肉"],
-  ["豚バラ肉", "豚ばら肉,豚バラ"],
-  ["ひき肉", "挽き肉,ミンチ,合いびき肉,合挽き肉"],
-  ["しょうゆ", "醤油,しょう油,ショウユ"],
-  ["みりん", "味醂,ミリン"],
-  ["砂糖", "さとう,サトウ,上白糖,グラニュー糖"],
-  ["塩", "しお,食塩"],
-  ["にんにく", "大蒜,ニンニク,ガーリック"],
-  ["しょうが", "生姜,ショウガ,ジンジャー"],
-  ["きゅうり", "胡瓜,キュウリ"],
-  ["なす", "茄子,ナス"],
-  ["ピーマン", "ぴーまん"],
-  ["トマト", "とまと"],
-  ["キャベツ", "きゃべつ,甘藍"],
-  ["レタス", "れたす"],
-  ["ほうれん草", "ほうれんそう,ホウレンソウ"],
-  ["もやし", "モヤシ"],
-  ["豆腐", "とうふ,トウフ"],
-  ["牛乳", "ぎゅうにゅう,ミルク"],
-  ["バター", "ばたー"],
-  ["チーズ", "ちーず"],
-  ["小麦粉", "こむぎこ,薄力粉"],
-  ["片栗粉", "かたくりこ"],
-  ["ごま油", "胡麻油,ゴマ油"],
-  ["サラダ油", "植物油"],
-  ["お米", "米,こめ,ごはん,白米"],
-  ["味噌", "みそ,ミソ"],
-  ["だし", "出汁,ダシ,和風だし"],
-  ["カレールー", "カレールウ"],
-  ["えび", "海老,エビ,シュリンプ"],
-  ["いか", "烏賊,イカ"],
-  ["鮭", "さけ,シャケ,サーモン"],
-  ["さば", "鯖,サバ"],
-  ["きのこ", "キノコ,茸"],
-  ["しめじ", "シメジ"],
-  ["えのき", "榎,エノキ"],
-  ["しいたけ", "椎茸,シイタケ"],
-  ["ブロッコリー", "ぶろっこりー"],
-  ["アボカド", "あぼかど"],
-  ["レモン", "れもん,檸檬"],
-];
-
 /* ---------- セットアップ ---------- */
 function setupSheets() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -133,10 +85,6 @@ function setupSheets() {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
   });
-  var aliasSheet = ss.getSheetByName("aliases");
-  if (aliasSheet.getLastRow() < 2) {
-    aliasSheet.getRange(2, 1, SEED_ALIASES.length, 2).setValues(SEED_ALIASES);
-  }
   return "セットアップ完了";
 }
 
@@ -251,6 +199,12 @@ function doPost(e) {
         return json_(
           withLock_(function () {
             return deletePantry_(payload);
+          }),
+        );
+      case "saveAliases":
+        return json_(
+          withLock_(function () {
+            return saveAliases_(payload);
           }),
         );
       case "saveSettings":
@@ -442,6 +396,8 @@ function listAll_() {
             return t.trim();
           })
           .filter(Boolean),
+        parent: String(a.parent || ""),
+        category: String(a.category || ""),
       };
     })
     .filter(function (a) {
@@ -619,6 +575,63 @@ function deletePantry_(payload) {
     if (!matchName || !rowMatch || rowMatch === matchName) sheet.deleteRow(i + 1);
   }
   return { ok: true };
+}
+
+/* ---------- 表記ゆれ（aliasesシート） ---------- */
+// 表記ゆれ項目を全件置き換えで保存する（アプリの表記ゆれタブから）。
+// 固定辞書は無く、全部ユーザー登録のみ。
+function saveAliases_(payload) {
+  var incoming = payload.aliases || [];
+  var rows = [];
+  var seen = {};
+  incoming.forEach(function (row) {
+    var canonical = String((row && row.canonical) || "").trim();
+    if (!canonical) return;
+    if (seen[canonical])
+      throw new Error("代表表記が重複しています: " + canonical);
+    seen[canonical] = true;
+    var aliases = Array.isArray(row.aliases)
+      ? row.aliases
+      : String(row.aliases || "").split(",");
+    var aliasText = aliases
+      .map(function (a) {
+        return String(a || "").trim();
+      })
+      .filter(function (a) {
+        return a && a !== canonical;
+      })
+      .join(",");
+    rows.push([
+      canonical,
+      aliasText,
+      String(row.parent || "").trim(),
+      String(row.category || "").trim(),
+    ]);
+  });
+  // 親の循環を防ぐ（代表表記の完全一致でたどる）
+  var parentByCanonical = {};
+  rows.forEach(function (row) {
+    parentByCanonical[row[0]] = row[2];
+  });
+  rows.forEach(function (row) {
+    var visited = {};
+    var current = row[0];
+    while (parentByCanonical[current]) {
+      if (visited[current])
+        throw new Error("親が循環しています: " + row[0]);
+      visited[current] = true;
+      current = parentByCanonical[current];
+    }
+  });
+  var sheet = ensureHeaders_("aliases");
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, SHEETS.aliases.length).clearContent();
+  }
+  if (rows.length) {
+    sheet.getRange(2, 1, rows.length, SHEETS.aliases.length).setValues(rows);
+  }
+  return { ok: true, count: rows.length };
 }
 
 /* ---------- アプリ共通の設定（settingsシート key/value） ---------- */
