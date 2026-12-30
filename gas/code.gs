@@ -160,7 +160,7 @@ function setupSampleData() {
         { canonical: "鶏もも肉", aliases: [], category: "肉" },
         { canonical: "鶏むね肉", aliases: [], category: "肉" },
         { canonical: "玉ねぎ", aliases: [], category: "野菜" },
-        { canonical: "カレールー", aliases: [], category: "その他" },
+        { canonical: "カレールー", aliases: [], category: "加工食品" },
         { canonical: "お米", aliases: [], category: "主食" },
         { canonical: "にんにく", aliases: [], category: "野菜" },
         { canonical: "塩", aliases: [], category: "調味料" },
