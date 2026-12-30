@@ -973,6 +973,14 @@ legend {
     grid-column: 1 / -1;
   }
 }
+.ingredient-name-combo {
+  position: relative;
+  min-width: 0;
+}
+.ingredient-name-combo input {
+  width: 100%;
+  min-width: 0;
+}
 .row-remove {
   border: 1px solid var(--border);
   background: #fff;
@@ -1030,14 +1038,26 @@ legend {
   width: min(680px, calc(100vw - 1.2rem));
   max-width: calc(100vw - 1.2rem);
   max-height: 92vh;
+  max-height: 92dvh;
   overflow-y: auto;
   /* 中の要素がはみ出しても横スクロール・横揺れさせない */
   overflow-x: hidden;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  scroll-padding-bottom: calc(3rem + env(safe-area-inset-bottom));
   background: var(--surface);
   border-radius: 16px;
-  padding: 1.2rem 1.2rem 1.6rem;
+  /* スクロール末尾でも保存ボタン等が画面下端に張り付かないよう余白を確保 */
+  padding: 1.2rem 1.2rem calc(3rem + env(safe-area-inset-bottom));
+}
+@media (max-width: 640px) {
+  .modal-sheet {
+    top: max(0.6rem, env(safe-area-inset-top));
+    max-height: calc(
+      100dvh - max(0.6rem, env(safe-area-inset-top)) - 0.6rem
+    );
+    padding-bottom: calc(3.5rem + env(safe-area-inset-bottom));
+  }
 }
 .modal-sheet > *,
 #detail-body,
@@ -1311,7 +1331,8 @@ pre.preview {
 .alias-parent-combo {
   position: relative;
 }
-.alias-parent-suggestions {
+.alias-parent-suggestions,
+.ingredient-name-suggestions {
   position: absolute;
   z-index: 30;
   top: calc(100% + 0.25rem);
@@ -1325,15 +1346,18 @@ pre.preview {
   background: #fff;
   box-shadow: 0 0.6rem 1.4rem rgba(51, 48, 43, 0.16);
 }
-.alias-parent-suggestions[hidden] {
+.alias-parent-suggestions[hidden],
+.ingredient-name-suggestions[hidden] {
   display: none;
 }
 /* 候補を選んだ直後、後続のclickを下のボタンへ抜けさせないため
    見た目だけ消して少しの間その場に残す（JS側で400ms後に閉じる） */
-.alias-parent-suggestions.is-closing {
+.alias-parent-suggestions.is-closing,
+.ingredient-name-suggestions.is-closing {
   opacity: 0;
 }
-.alias-parent-option {
+.alias-parent-option,
+.ingredient-name-option {
   display: block;
   width: 100%;
   border: none;
@@ -1345,29 +1369,36 @@ pre.preview {
   text-align: left;
   font: inherit;
 }
-.alias-parent-option:first-child {
+.alias-parent-option:first-child,
+.ingredient-name-option:first-child {
   border-top: none;
 }
 .alias-parent-option:hover,
-.alias-parent-option.is-active {
+.alias-parent-option.is-active,
+.ingredient-name-option:hover,
+.ingredient-name-option.is-active {
   background: #f6ecdd;
 }
-.alias-parent-option-main {
+.alias-parent-option-main,
+.ingredient-name-option-main {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.6rem;
 }
-.alias-parent-option-name {
+.alias-parent-option-name,
+.ingredient-name-option-name {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.alias-parent-option-category {
+.alias-parent-option-category,
+.ingredient-name-option-category {
   flex: none;
   color: var(--muted);
   font-size: 0.78rem;
 }
-.alias-parent-option-meta {
+.alias-parent-option-meta,
+.ingredient-name-option-meta {
   display: block;
   color: var(--muted);
   font-size: 0.8rem;

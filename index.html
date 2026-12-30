@@ -120,15 +120,26 @@
           <h2>常備材料</h2>
           <p class="muted">常にある材料を登録。カート＋で補充リストへ。</p>
           <div class="pantry-input-row">
-            <input
-              id="pantry-input"
-              type="text"
-              list="ingredient-names"
-              placeholder="材料名"
-              title="例：パスタ（1.6mm）"
-              aria-label="常備材料の名前"
-              autocomplete="off"
-            />
+            <div class="ingredient-name-combo">
+              <input
+                id="pantry-input"
+                class="ingredient-name-input"
+                type="text"
+                placeholder="材料名"
+                title="例：パスタ（1.6mm）"
+                aria-label="常備材料の名前"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+              />
+              <div
+                class="ingredient-name-suggestions"
+                role="listbox"
+                aria-label="材料名の候補"
+                hidden
+              ></div>
+            </div>
             <button id="pantry-add" class="btn btn-primary" type="button">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
             </button>
@@ -465,21 +476,21 @@
             <legend id="f-main-legend">材料（2人前）</legend>
             <div id="f-main-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="main">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>材料＋
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>材料を追加
             </button>
           </fieldset>
           <fieldset class="field">
             <legend>サブ材料</legend>
             <div id="f-sub-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="sub">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>サブ材料＋
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>サブ材料を追加
             </button>
           </fieldset>
           <fieldset class="field">
             <legend>＋α材料</legend>
             <div id="f-plus-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="plus">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>＋α材料＋
+              ＋α材料を追加
             </button>
           </fieldset>
 
@@ -530,7 +541,6 @@
       <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
     </button>
 
-    <datalist id="ingredient-names"></datalist>
     <script src="js/app.js"></script>
   </body>
 </html>
