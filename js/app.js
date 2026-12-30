@@ -2150,6 +2150,80 @@ function updatePhotoPreview() {
   if (removeBtn) removeBtn.hidden = !src;
 }
 
+// ファイル選択・貼り付けのどちらでも、縮小して選択済み写真にする。
+// 読み込めなかった場合は、前に付けていた写真をそのまま残す。
+async function acceptPhotoFile(file) {
+  if (!file) return false;
+  setPhotoMsg("読み込み中…");
+  try {
+    const photo = await resizeImageFile(file);
+    pendingPhoto = photo;
+    $("f-photo").value = "";
+    updatePhotoPreview();
+    let msg = `写真を付けました（約${formatBytes(photo.bytes)}）。`;
+    if (state.isMock && photo.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
+      msg += " 容量を圧迫する可能性があります。";
+    }
+    setPhotoMsg(msg);
+    return true;
+  } catch (err) {
+    updatePhotoPreview();
+    setPhotoMsg("読み込めませんでした: " + err.message);
+    return false;
+  }
+}
+
+// 貼り付けイベントのデータから画像ファイルを取り出す。画像が無ければ null
+// （テキストの貼り付けはそのまま通常通り行われる）。
+function imageFileFromClipboardData(data) {
+  if (!data) return null;
+  const files = data.files ? Array.from(data.files) : [];
+  const fromFiles = files.find((f) => String(f.type || "").startsWith("image/"));
+  if (fromFiles) return fromFiles;
+  const items = data.items ? Array.from(data.items) : [];
+  for (const item of items) {
+    if (item.kind === "file" && String(item.type || "").startsWith("image/")) {
+      const file = item.getAsFile();
+      if (file) return file;
+    }
+  }
+  return null;
+}
+
+// 「貼り付け」ボタン: クリップボードから画像を読み取る。
+// 権限が無い・画像が無いブラウザでは、その旨を出して通常の貼り付けに誘導する。
+async function pastePhotoFromClipboard() {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+    setPhotoMsg(
+      "このブラウザでは貼り付けボタンが使えません。画像をコピーして長押し／Ctrl+Vで貼り付けてください。",
+    );
+    return;
+  }
+  setPhotoMsg("読み込み中…");
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const type = (item.types || []).find((t) => t.startsWith("image/"));
+      if (!type) continue;
+      const blob = await item.getType(type);
+      const ext = (blob.type || type).split("/")[1] || "png";
+      const file =
+        typeof File === "function"
+          ? new File([blob], `pasted-photo.${ext}`, {
+              type: blob.type || type,
+            })
+          : blob;
+      await acceptPhotoFile(file);
+      return;
+    }
+    setPhotoMsg("クリップボードに画像がありません。先に画像をコピーしてください。");
+  } catch (_) {
+    setPhotoMsg(
+      "貼り付けできませんでした。画像をコピーして長押し／Ctrl+Vで貼り付けるか、写真を選んでください。",
+    );
+  }
+}
+
 // 選んだ写真をGASへ送ってドライブに保存し、表示用URLを受け取る。
 // 失敗したら例外を投げ、呼び出し側でレシピ保存自体を止める。
 async function apiUploadPhoto(photo) {
@@ -3912,23 +3986,17 @@ function init() {
   $("f-photo-file").addEventListener("change", async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    setPhotoMsg("読み込み中…");
-    try {
-      const photo = await resizeImageFile(file);
-      pendingPhoto = photo;
-      $("f-photo").value = "";
-      updatePhotoPreview();
-      let msg = `写真を選択しました（約${formatBytes(photo.bytes)}）。`;
-      if (state.isMock && photo.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
-        msg +=
-          " 容量を圧迫する可能性があります。";
-      }
-      setPhotoMsg(msg);
-    } catch (err) {
-      clearPendingPhoto();
-      updatePhotoPreview();
-      setPhotoMsg("読み込めませんでした: " + err.message);
-    }
+    await acceptPhotoFile(file);
+  });
+  $("f-photo-paste").addEventListener("click", pastePhotoFromClipboard);
+  // フォームを開いている間の貼り付け（Ctrl+V／長押し貼り付け）で、
+  // 画像が含まれていれば写真として取り込む。テキストだけの貼り付けは邪魔しない。
+  document.addEventListener("paste", async (e) => {
+    if ($("form-modal").hidden) return;
+    const file = imageFileFromClipboardData(e.clipboardData);
+    if (!file) return;
+    e.preventDefault();
+    await acceptPhotoFile(file);
   });
   $("f-photo-remove").addEventListener("click", () => {
     clearPendingPhoto();
