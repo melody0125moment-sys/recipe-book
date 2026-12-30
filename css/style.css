@@ -1455,3 +1455,40 @@ pre.preview {
 .alias-delete-all-row {
   justify-content: flex-end;
 }
+
+/* 保存・送信中の表示。処理中は画面を閉じたり二重押ししたりできないようにする */
+.busy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(51, 44, 36, 0.45);
+}
+.busy-overlay[hidden] {
+  display: none;
+}
+.busy-box {
+  width: min(320px, 100%);
+  padding: 1.4rem 1.2rem;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(51, 44, 36, 0.25);
+}
+.busy-box .fa-spinner {
+  font-size: 2rem;
+  color: var(--accent);
+}
+.busy-box p {
+  margin: 0.7rem 0 0;
+  font-weight: 700;
+}
+.busy-box .busy-note {
+  font-size: 0.9rem;
+  font-weight: 400;
+  color: var(--muted, #756a5f);
+}

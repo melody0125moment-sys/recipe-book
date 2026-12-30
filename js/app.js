@@ -947,6 +947,57 @@ async function gasPost(action, payload) {
   return data;
 }
 
+/* ---------- 処理中表示 ---------- */
+let busyCount = 0;
+function showBusy(message) {
+  busyCount += 1;
+  if (typeof document === "undefined") return;
+  const overlay = $("busy-overlay");
+  const label = $("busy-message");
+  if (label && message) label.textContent = message;
+  if (overlay) overlay.hidden = false;
+}
+function updateBusy(message) {
+  if (typeof document === "undefined") return;
+  const label = $("busy-message");
+  if (label && message) label.textContent = message;
+}
+function hideBusy() {
+  busyCount = Math.max(0, busyCount - 1);
+  if (busyCount > 0 || typeof document === "undefined") return;
+  const overlay = $("busy-overlay");
+  if (overlay) overlay.hidden = true;
+}
+
+// ロック競合だけを判定する。旧GASの生エラーと、新GASの案内文の両方に対応する。
+function isLockConflictError(err) {
+  const message = String((err && err.message) || err || "");
+  return (
+    message.includes("ロックのタイムアウト") ||
+    message.includes("別のプロセスがロック") ||
+    message.includes("他の保存が終わるまで") ||
+    /lock.*timeout/i.test(message)
+  );
+}
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+// シート書き込みがロック競合で失敗したら、間隔を空けて数回だけ再送する。
+// レシピは同じIDで送り直すため、GAS側では上書きになり重複登録されない。
+// 写真アップロードやshopping-memo送信のような重複しうる外部送信には使わない。
+async function gasPostWithLockRetry(action, payload, onRetry) {
+  const waits = [2000, 4000, 8000];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await gasPost(action, payload);
+    } catch (err) {
+      if (!isLockConflictError(err) || attempt >= waits.length) throw err;
+      if (onRetry) onRetry(attempt + 1);
+      await delay(waits[attempt]);
+    }
+  }
+}
+
 function loadMock() {
   try {
     const raw = localStorage.getItem(LS.mock);
@@ -1118,14 +1169,14 @@ function applyAliasesLocal(rows) {
   buildAliasMap(state.data.aliases);
 }
 
-async function apiSaveRecipe(recipe) {
+async function apiSaveRecipe(recipe, onRetry) {
   assertEnvWritable();
   if (state.isMock) {
     applyRecipeLocal(recipe);
     saveMock();
     return { ok: true, id: recipe.id };
   }
-  const res = await gasPost("saveRecipe", { recipe });
+  const res = await gasPostWithLockRetry("saveRecipe", { recipe }, onRetry);
   applyRecipeLocal(recipe, res);
   return res;
 }
@@ -1136,7 +1187,7 @@ async function apiDeleteRecipe(id) {
     saveMock();
     return { ok: true };
   }
-  const res = await gasPost("deleteRecipe", { id });
+  const res = await gasPostWithLockRetry("deleteRecipe", { id });
   applyDeleteRecipeLocal(id);
   return res;
 }
@@ -1147,7 +1198,7 @@ async function apiSavePlan(plan) {
     saveMock();
     return { ok: true, id: plan.id };
   }
-  const res = await gasPost("savePlan", { plan });
+  const res = await gasPostWithLockRetry("savePlan", { plan });
   applyPlanLocal(plan, res);
   return res;
 }
@@ -1158,7 +1209,7 @@ async function apiDeletePlan(id) {
     saveMock();
     return { ok: true };
   }
-  const res = await gasPost("deletePlan", { id });
+  const res = await gasPostWithLockRetry("deletePlan", { id });
   applyDeletePlanLocal(id);
   return res;
 }
@@ -1179,7 +1230,7 @@ async function apiSavePantry(name, low) {
   // 空で送ると既存行の旧matchNameも消えず、名前で既存行を更新できる。
   const payload = { name, matchName: "" };
   if (low !== undefined) payload.low = !!low;
-  const res = await gasPost("savePantry", payload);
+  const res = await gasPostWithLockRetry("savePantry", payload);
   applyPantryLocal(name, low, res);
   return res;
 }
@@ -1193,7 +1244,7 @@ async function apiSaveSettings(settings) {
     saveMock();
     return { ok: true, settings: state.data.settings };
   }
-  const res = await gasPost("saveSettings", { settings });
+  const res = await gasPostWithLockRetry("saveSettings", { settings });
   // GAS応答には保存した分だけが入るので、既存設定へマージする
   state.data.settings = {
     ...(state.data.settings || {}),
@@ -1242,7 +1293,7 @@ async function apiDeletePantry(name) {
     return { ok: true };
   }
   // matchNameを空で送ると、旧matchNameが違う既存行も名前で削除できる
-  const res = await gasPost("deletePantry", { name, matchName: "" });
+  const res = await gasPostWithLockRetry("deletePantry", { name, matchName: "" });
   applyDeletePantryLocal(name);
   return res;
 }
@@ -1255,7 +1306,7 @@ async function apiSaveAliases(rows) {
     saveMock();
     return { ok: true };
   }
-  const res = await gasPost("saveAliases", { aliases: userRows });
+  const res = await gasPostWithLockRetry("saveAliases", { aliases: userRows });
   applyAliasesLocal(userRows);
   return res;
 }
@@ -3134,6 +3185,9 @@ async function sendShopping(force) {
     return;
   }
   result.innerHTML = '<p class="muted">送信中…</p>';
+  const sendBtn = $("shopping-send");
+  if (sendBtn) sendBtn.disabled = true;
+  showBusy("送信中…");
   try {
     const res = await gasPost("sendToShopping", payload);
     if (res.duplicate) {
@@ -3150,6 +3204,9 @@ async function sendShopping(force) {
     result.innerHTML = `<p class="status-msg">送信しました（${esc(res.itemCount != null ? res.itemCount : items.length)}件）。</p>`;
   } catch (err) {
     result.innerHTML = `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`;
+  } finally {
+    hideBusy();
+    if (sendBtn) sendBtn.disabled = false;
   }
 }
 
@@ -3503,6 +3560,10 @@ function renderPantryLowMsg() {
 async function sendPantryLowWithFeedback(name, options) {
   const opts = options || {};
   const settings = state.data.settings || {};
+  const actualSend =
+    !state.isMock &&
+    !(state.env === "dev" && !isTestFolderName(settings.pantryFolderName || ""));
+  if (actualSend) showBusy("補充リストへ送信中…");
   try {
     const res = await apiSendPantryLow(name);
     state.pantrySendErrors = state.pantrySendErrors.filter(
@@ -3527,6 +3588,8 @@ async function sendPantryLowWithFeedback(name, options) {
     state.pantrySendErrors.push({ name, message: err.message });
     if (!opts.deferRender) renderPantry();
     return { ok: false, error: err };
+  } finally {
+    if (actualSend) hideBusy();
   }
 }
 
@@ -4457,7 +4520,11 @@ function init() {
       return;
     }
     const submitBtn = $("f-submit");
+    if (submitBtn && submitBtn.disabled) return;
     if (submitBtn) submitBtn.disabled = true;
+    showBusy(
+      pendingPhoto && !state.isMock ? "写真をアップロード中…" : "保存中…",
+    );
     try {
       // 環境の取り違え時は、写真アップロードも含めて保存を止める
       assertEnvWritable();
@@ -4474,9 +4541,10 @@ function init() {
           setPhotoMsg("アップロード中…");
           // アップロードに失敗したら例外で止まり、レシピは保存されない
           recipe.photoUrl = await apiUploadPhoto(pendingPhoto);
+          updateBusy("保存中…");
         }
       }
-      await apiSaveRecipe(recipe);
+      await apiSaveRecipe(recipe, () => updateBusy("保存中…（再試行中）"));
       clearPendingPhoto();
       setPhotoMsg("");
       closeModal("form");
@@ -4485,6 +4553,7 @@ function init() {
     } catch (err) {
       alert("保存エラー: " + err.message);
     } finally {
+      hideBusy();
       if (submitBtn) submitBtn.disabled = false;
     }
   });
@@ -4663,6 +4732,7 @@ if (typeof module !== "undefined" && module.exports) {
     applyPantryLocal,
     applyDeletePantryLocal,
     dataUrlBytes,
+    isLockConflictError,
     MEALS,
     ALIAS_CATEGORIES,
   };

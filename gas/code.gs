@@ -213,18 +213,14 @@ function doPost(e) {
             return saveSettings_(payload);
           }),
         );
+      // 写真アップロード（Drive）と補充送信（shopping-memoへの外部通信）は
+      // 時間がかかるため、シート書き込み用ロックを持たせない。
+      // ロックを保持したままだと、並行したレシピ保存が待ち切れず
+      // 「ロックのタイムアウト」になる。
       case "sendPantryLow":
-        return json_(
-          withLock_(function () {
-            return sendPantryLow_(payload);
-          }),
-        );
+        return json_(sendPantryLow_(payload));
       case "uploadPhoto":
-        return json_(
-          withLock_(function () {
-            return uploadPhoto_(payload);
-          }),
-        );
+        return json_(uploadPhoto_(payload));
       case "fetchMeta":
         return json_(fetchMeta_(payload));
       case "shoppingFolders":
@@ -246,7 +242,15 @@ function json_(obj) {
 }
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  try {
+    // シート書き込みだけをロックする。外部通信はロック外で行う前提で、
+    // 待ち時間は十分長く取る。
+    lock.waitLock(120000);
+  } catch (err) {
+    throw new Error(
+      "他の保存が終わるまで少し待って、もう一度保存してください",
+    );
+  }
   try {
     return fn();
   } finally {
