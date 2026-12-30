@@ -44,6 +44,9 @@
         <button class="tab" data-view="pantry" type="button">
           <i class="fa-solid fa-jar" aria-hidden="true"></i>常備材料
         </button>
+        <button class="tab" data-view="aliases" type="button">
+          <i class="fa-solid fa-code-branch" aria-hidden="true"></i>表記ゆれ
+        </button>
         <button class="tab" data-view="settings" type="button">
           <i class="fa-solid fa-gear" aria-hidden="true"></i>設定
         </button>
@@ -171,6 +174,67 @@
         <div id="day-panel" class="card" hidden>
           <h3 id="day-title"></h3>
           <div id="day-entries"></div>
+        </div>
+      </section>
+
+      <!-- 表記ゆれ -->
+      <section id="view-aliases" class="view" hidden>
+        <div class="card">
+          <h2>表記ゆれ</h2>
+          <p class="muted">同じ材料の名前をまとめます。子は親と一致します。</p>
+          <form id="alias-form" class="alias-form">
+            <label class="field"
+              >名前（カンマ区切り）
+              <input
+                id="alias-names"
+                type="text"
+                placeholder="名前, 別名"
+                autocomplete="off"
+              />
+            </label>
+            <div class="alias-form-row">
+              <label class="field"
+                >親
+                <select id="alias-parent">
+                  <option value="">なし</option>
+                </select>
+              </label>
+              <label class="field"
+                >カテゴリ
+                <input
+                  id="alias-category"
+                  type="text"
+                  list="alias-categories"
+                  placeholder="未分類"
+                  autocomplete="off"
+                />
+              </label>
+            </div>
+            <datalist id="alias-categories"></datalist>
+            <div class="btn-row">
+              <button id="alias-save" class="btn btn-primary" type="submit">
+                <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
+              </button>
+              <button id="alias-cancel" class="btn" type="button" hidden>
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
+              </button>
+            </div>
+            <p id="alias-msg" class="muted"></p>
+          </form>
+          <input
+            id="alias-search"
+            type="search"
+            placeholder="検索"
+            autocomplete="off"
+            aria-label="表記ゆれを検索"
+          />
+          <div id="alias-list" class="alias-list"></div>
+          <div class="btn-row alias-delete-all-row">
+            <button id="alias-delete-all" class="btn btn-danger" type="button">
+              <i class="fa-solid fa-trash-can" aria-hidden="true"></i
+              >すべて削除
+            </button>
+          </div>
         </div>
       </section>
 

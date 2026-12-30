@@ -179,7 +179,7 @@ legend {
   border-bottom-color: var(--accent);
 }
 @media (max-width: 640px) {
-  /* スマホ幅では4タブすべてが収まるよう、均等幅で文字と余白を詰める */
+  /* スマホ幅では5タブすべてが収まるよう、均等幅でアイコンと文字を縦に並べる */
   .tabs {
     padding: 0 0.25rem;
     gap: 0;
@@ -188,14 +188,15 @@ legend {
   .tab {
     flex: 1 1 0;
     min-width: 0;
+    flex-direction: column;
     justify-content: center;
-    gap: 0.25rem;
-    padding: 0.55rem 0.1rem;
-    font-size: 0.85rem;
+    gap: 0.1rem;
+    padding: 0.4rem 0.1rem;
+    font-size: 0.78rem;
     letter-spacing: -0.02em;
   }
   .tab i {
-    font-size: 0.9em;
+    font-size: 1.05em;
   }
 }
 
@@ -1216,4 +1217,53 @@ pre.preview {
   max-width: 100%;
   padding: 0.3rem 0.5rem;
   font-size: 16px;
+}
+
+/* 表記ゆれ */
+.alias-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.alias-form-row .field {
+  min-width: 0;
+}
+#alias-search {
+  margin-top: 0.4rem;
+}
+.alias-list {
+  margin-top: 0.8rem;
+}
+.alias-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.8rem;
+  margin-bottom: 0.6rem;
+  background: #fff;
+}
+.alias-group summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0.2rem 0;
+  touch-action: manipulation;
+}
+.alias-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border);
+}
+.alias-names {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.alias-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+.alias-delete-all-row {
+  justify-content: flex-end;
 }

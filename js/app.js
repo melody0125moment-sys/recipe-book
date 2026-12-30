@@ -53,69 +53,8 @@ function servingsOf(recipe) {
   return n > 0 ? n : DEFAULT_SERVINGS;
 }
 
-// 別名表の初期データ（canonical = 代表表記）。シートの aliases タブでも管理できる。
-const SEED_ALIASES = [
-  {
-    canonical: "ねぎ",
-    aliases: ["葱", "ネギ", "青ねぎ", "青葱", "小ねぎ", "万能ねぎ"],
-  },
-  { canonical: "長ねぎ", aliases: ["長葱", "白ねぎ", "白葱"] },
-  {
-    canonical: "玉ねぎ",
-    aliases: ["玉葱", "たまねぎ", "タマネギ", "オニオン"],
-  },
-  { canonical: "にんじん", aliases: ["人参", "ニンジン", "キャロット"] },
-  { canonical: "じゃがいも", aliases: ["馬鈴薯", "ジャガイモ", "ポテト"] },
-  { canonical: "さつまいも", aliases: ["薩摩芋", "サツマイモ"] },
-  { canonical: "たまご", aliases: ["鶏卵", "卵", "玉子", "タマゴ"] },
-  { canonical: "鶏もも肉", aliases: ["鶏モモ肉", "とりもも肉", "チキンもも"] },
-  { canonical: "鶏むね肉", aliases: ["鶏ムネ肉", "鶏胸肉", "とりむね肉"] },
-  { canonical: "豚バラ肉", aliases: ["豚ばら肉", "豚バラ"] },
-  {
-    canonical: "ひき肉",
-    aliases: ["挽き肉", "ミンチ", "合いびき肉", "合挽き肉"],
-  },
-  { canonical: "しょうゆ", aliases: ["醤油", "しょう油", "ショウユ"] },
-  { canonical: "みりん", aliases: ["味醂", "ミリン"] },
-  {
-    canonical: "砂糖",
-    aliases: ["さとう", "サトウ", "上白糖", "グラニュー糖"],
-  },
-  { canonical: "塩", aliases: ["しお", "食塩"] },
-  { canonical: "にんにく", aliases: ["大蒜", "ニンニク", "ガーリック"] },
-  { canonical: "しょうが", aliases: ["生姜", "ショウガ", "ジンジャー"] },
-  { canonical: "きゅうり", aliases: ["胡瓜", "キュウリ"] },
-  { canonical: "なす", aliases: ["茄子", "ナス"] },
-  { canonical: "ピーマン", aliases: ["ぴーまん"] },
-  { canonical: "トマト", aliases: ["とまと"] },
-  { canonical: "キャベツ", aliases: ["きゃべつ", "甘藍"] },
-  { canonical: "レタス", aliases: ["れたす"] },
-  { canonical: "ほうれん草", aliases: ["ほうれんそう", "ホウレンソウ"] },
-  { canonical: "もやし", aliases: ["モヤシ"] },
-  { canonical: "豆腐", aliases: ["とうふ", "トウフ"] },
-  { canonical: "牛乳", aliases: ["ぎゅうにゅう", "ミルク"] },
-  { canonical: "バター", aliases: ["ばたー"] },
-  { canonical: "チーズ", aliases: ["ちーず"] },
-  { canonical: "小麦粉", aliases: ["こむぎこ", "薄力粉"] },
-  { canonical: "片栗粉", aliases: ["かたくりこ"] },
-  { canonical: "ごま油", aliases: ["胡麻油", "ゴマ油"] },
-  { canonical: "サラダ油", aliases: ["植物油"] },
-  { canonical: "お米", aliases: ["米", "こめ", "ごはん", "白米"] },
-  { canonical: "味噌", aliases: ["みそ", "ミソ"] },
-  { canonical: "だし", aliases: ["出汁", "ダシ", "和風だし"] },
-  { canonical: "カレールー", aliases: ["カレールウ"] },
-  { canonical: "えび", aliases: ["海老", "エビ", "シュリンプ"] },
-  { canonical: "いか", aliases: ["烏賊", "イカ"] },
-  { canonical: "鮭", aliases: ["さけ", "シャケ", "サーモン"] },
-  { canonical: "さば", aliases: ["鯖", "サバ"] },
-  { canonical: "きのこ", aliases: ["キノコ", "茸"] },
-  { canonical: "しめじ", aliases: ["シメジ"] },
-  { canonical: "えのき", aliases: ["榎", "エノキ"] },
-  { canonical: "しいたけ", aliases: ["椎茸", "シイタケ"] },
-  { canonical: "ブロッコリー", aliases: ["ぶろっこりー"] },
-  { canonical: "アボカド", aliases: ["あぼかど"] },
-  { canonical: "レモン", aliases: ["れもん", "檸檬"] },
-];
+// 表記ゆれのカテゴリ候補（自由入力もできる。空なら未分類）
+const ALIAS_CATEGORIES = ["肉", "野菜", "魚介", "調味料", "乳製品", "主食", "その他"];
 
 /* ---------- 表記ゆれの正規化 ---------- */
 const SMALL_KANA = {
@@ -147,20 +86,133 @@ function normalizeName(value) {
   return s;
 }
 
+// 別名の1行をそろえる。aliases は配列でもカンマ区切り文字列でも受ける。
+// canonical = 代表表記、aliases = 同列の別名、parent = 親項目の代表表記、
+// category = カテゴリ（自由入力。空なら未分類）。
+function normalizeAliasRow(row) {
+  const canonical = String((row && row.canonical) || "").trim();
+  const rawAliases = Array.isArray(row && row.aliases)
+    ? row.aliases
+    : String((row && row.aliases) || "").split(",");
+  const aliases = [];
+  // コショウ／こしょう のような表記違いは両方表示したいため、
+  // 重複除去は完全一致だけにする（正規化後の一致では消さない）
+  const seen = new Set([canonical]);
+  rawAliases.forEach((a) => {
+    const alias = String(a || "").trim();
+    if (!alias || seen.has(alias)) return;
+    seen.add(alias);
+    aliases.push(alias);
+  });
+  return {
+    canonical,
+    aliases,
+    parent: String((row && row.parent) || "").trim(),
+    category: String((row && row.category) || "").trim(),
+  };
+}
+function aliasRowNames(row) {
+  const r = normalizeAliasRow(row);
+  return [r.canonical, ...r.aliases].filter(Boolean);
+}
+// 保存されている行をそろえる。同じ代表表記の行は1行にまとめる。
+function normalizeAliasRows(rows) {
+  const result = [];
+  const byCanonical = new Map();
+  (rows || []).forEach((raw) => {
+    const row = normalizeAliasRow(raw);
+    if (!row.canonical) return;
+    const key = normalizeName(row.canonical);
+    const existing = byCanonical.get(key);
+    if (!existing) {
+      byCanonical.set(key, row);
+      result.push(row);
+      return;
+    }
+    const seen = new Set(aliasRowNames(existing));
+    row.aliases.forEach((a) => {
+      if (!seen.has(a)) {
+        seen.add(a);
+        existing.aliases.push(a);
+      }
+    });
+    if (row.parent) existing.parent = row.parent;
+    if (row.category) existing.category = row.category;
+  });
+  return result;
+}
+// 実効の別名表を作る。名前の取り合いは代表表記を優先し、
+// 別名同士が重なった場合は先の行を優先して、負けた側の別名表示を外す。
+// 親は代表表記にそろえ、存在しない親・自分自身・循環は外す。
+function prepareAliasRows(rows) {
+  const prepared = normalizeAliasRows(rows).map((row) => ({ ...row }));
+  const byCanonical = new Map(
+    prepared.map((row) => [normalizeName(row.canonical), row]),
+  );
+  const aliasWinner = new Map(); // 正規化した別名 -> 行
+  prepared.forEach((row) => {
+    row.aliases.forEach((alias) => {
+      const key = normalizeName(alias);
+      if (!aliasWinner.has(key)) aliasWinner.set(key, row);
+    });
+  });
+  prepared.forEach((row) => {
+    row.aliases = row.aliases.filter((alias) => {
+      const key = normalizeName(alias);
+      const claimed = byCanonical.get(key);
+      if (claimed && claimed !== row) return false;
+      return aliasWinner.get(key) === row;
+    });
+  });
+  prepared.forEach((row) => {
+    if (!row.parent) return;
+    const parentKey = normalizeName(row.parent);
+    const parentRow =
+      byCanonical.get(parentKey) || aliasWinner.get(parentKey);
+    row.parent = parentRow && parentRow !== row ? parentRow.canonical : "";
+  });
+  prepared.forEach((row) => {
+    const seen = new Set();
+    let current = row;
+    while (current && current.parent) {
+      const key = normalizeName(current.canonical);
+      if (seen.has(key)) {
+        current.parent = "";
+        break;
+      }
+      seen.add(key);
+      current = byCanonical.get(normalizeName(current.parent));
+    }
+  });
+  return prepared;
+}
+
 let aliasMap = new Map(); // 正規化した別名 -> 正規化した代表表記
 let canonicalDisplayMap = new Map(); // 正規化した代表表記 -> 表示用の代表表記
+let aliasParentMap = new Map(); // 正規化した代表表記 -> 正規化した親の代表表記
 function buildAliasMap(aliases) {
   aliasMap = new Map();
   canonicalDisplayMap = new Map();
+  aliasParentMap = new Map();
   (aliases || []).forEach((row) => {
     const canonical = normalizeName(row.canonical);
     if (!canonical) return;
     canonicalDisplayMap.set(canonical, String(row.canonical).trim());
     aliasMap.set(canonical, canonical);
+  });
+  (aliases || []).forEach((row) => {
+    const canonical = normalizeName(row.canonical);
+    if (!canonical) return;
     (row.aliases || []).forEach((a) => {
       const key = normalizeName(a);
-      if (key) aliasMap.set(key, canonical);
+      if (key && !aliasMap.has(key)) aliasMap.set(key, canonical);
     });
+  });
+  (aliases || []).forEach((row) => {
+    const canonical = normalizeName(row.canonical);
+    const parent = aliasMap.get(normalizeName(row.parent || ""));
+    if (canonical && parent && parent !== canonical)
+      aliasParentMap.set(canonical, parent);
   });
 }
 // 括弧書きを取り除く（例: パスタ（1.6mm）→パスタ、牛肉（切り落とし）→牛肉）。
@@ -175,30 +227,135 @@ function stripParenthetical(value) {
   return s.replace(/[\s　]+/g, " ").trim();
 }
 function resolveName(value) {
-  const n = normalizeName(stripParenthetical(value));
-  return aliasMap.get(n) || n;
+  // まず括弧書き込みの名前そのもので引く
+  // （パスタ（1.6mm）のように子項目として登録されている場合に効く）。
+  // 無ければ括弧書きを除いて引く（牛肉（切り落とし）→牛肉）。
+  const exact = normalizeName(value);
+  if (aliasMap.has(exact)) return aliasMap.get(exact);
+  const stripped = normalizeName(stripParenthetical(value));
+  return aliasMap.get(stripped) || stripped;
 }
-// 材料名同士が同じ食材か（正規化＋別名展開での完全一致のみ。
-// 部分一致にすると「ねぎ」で「玉ねぎ」まで揃った扱いになるため使わない）
+// 代表表記の祖先（自分自身を含む）を返す。循環があっても止まる。
+function aliasAncestors(resolved) {
+  const result = new Set();
+  let current = resolved;
+  while (current && !result.has(current)) {
+    result.add(current);
+    current = aliasParentMap.get(current);
+  }
+  return result;
+}
+// 材料名同士が同じ食材か。同列（同じ項目）か、親子・祖先子孫の関係なら一致。
+// 兄弟同士（パスタ1.4mm と パスタ1.6mm、黒胡椒と白胡椒）は一致しない。
+// 部分一致は使わない（「ねぎ」で「玉ねぎ」まで揃った扱いになるため）。
 function namesMatch(a, b) {
   const ra = resolveName(a);
   const rb = resolveName(b);
   if (!ra || !rb) return false;
-  return ra === rb;
+  if (ra === rb) return true;
+  return aliasAncestors(ra).has(rb) || aliasAncestors(rb).has(ra);
 }
 // 別名表で代表表記に解決できるものは代表表記を返す（例: 葱→ねぎ、玉葱→玉ねぎ）。
-// 長ねぎのように代表表記そのものはそのまま。解決できないものは入力のまま。
+// 子項目として登録済みの名前はそのまま（パスタ（1.6mm）→パスタ（1.6mm））。
+// 解決できないものは括弧書きを除いた名前を返す。
 function canonicalName(value) {
   const trimmed = String(value == null ? "" : value).trim();
   if (!trimmed) return "";
-  return canonicalDisplayMap.get(resolveName(trimmed)) || trimmed;
+  return (
+    canonicalDisplayMap.get(resolveName(trimmed)) ||
+    stripParenthetical(trimmed) ||
+    trimmed
+  );
 }
-// 常備材料の照合名の自動提案: 括弧書きを除いた名前を代表表記に解決する
-// （例: パスタ（1.6mm）→パスタ、葱（青い部分）→ねぎ）
+// 常備材料の照合名の自動提案（例: パスタ（1.6mm）→子項目があればそのまま、
+// 無ければパスタ。葱（青い部分）→ねぎ）
 function deriveMatchName(value) {
-  const base = stripParenthetical(value);
-  if (!base) return "";
-  return canonicalName(base) || base;
+  if (!String(value == null ? "" : value).trim()) return "";
+  return canonicalName(value);
+}
+// 項目の子孫（代表表記の正規化キー）の集合。親選択の循環防止に使う。
+function aliasDescendantKeys(rows, canonical) {
+  const childrenByParent = new Map();
+  (rows || []).forEach((row) => {
+    const parentKey = normalizeName(row.parent || "");
+    if (!parentKey) return;
+    if (!childrenByParent.has(parentKey))
+      childrenByParent.set(parentKey, []);
+    childrenByParent.get(parentKey).push(normalizeName(row.canonical));
+  });
+  const result = new Set();
+  const queue = [normalizeName(canonical)];
+  while (queue.length) {
+    const key = queue.shift();
+    (childrenByParent.get(key) || []).forEach((childKey) => {
+      if (!result.has(childKey)) {
+        result.add(childKey);
+        queue.push(childKey);
+      }
+    });
+  }
+  return result;
+}
+// 入力欄の「名前, 別名, …」を名前の並びにする（最初の名前が代表表記）
+function parseAliasNames(input) {
+  const names = [];
+  const seen = new Set();
+  String(input == null ? "" : input)
+    .split(/[,、\n]/)
+    .forEach((part) => {
+      const name = part.trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      names.push(name);
+    });
+  return names;
+}
+// 表記ゆれ項目の入力を検証する。問題があれば { error }、
+// 無ければ保存する行 { row } を返す。
+function validateAliasInput(names, parent, category, editingCanonical, rows) {
+  const cleanNames = parseAliasNames((names || []).join(","));
+  if (!cleanNames.length) return { error: "名前を入力してください" };
+  const canonical = cleanNames[0];
+  const canonicalKey = normalizeName(canonical);
+  const editingKey = normalizeName(editingCanonical || "");
+  const parentName = String(parent || "").trim();
+  const parentKey = normalizeName(parentName);
+  const categoryName = String(category || "").trim();
+  const effective = rows || [];
+
+  for (const name of cleanNames) {
+    const key = normalizeName(name);
+    const duplicated = effective.some(
+      (row) =>
+        normalizeName(row.canonical) !== editingKey &&
+        aliasRowNames(row).some((n) => normalizeName(n) === key),
+    );
+    if (duplicated) return { error: `「${name}」は登録済みです` };
+  }
+  let parentCanonical = "";
+  if (parentName) {
+    const parentRow = effective.find(
+      (row) => normalizeName(row.canonical) === parentKey,
+    );
+    if (!parentRow) return { error: "親が見つかりません" };
+    if (parentKey === canonicalKey)
+      return { error: "自分自身は親にできません" };
+    const descendants = aliasDescendantKeys(
+      effective,
+      editingCanonical || canonical,
+    );
+    if (descendants.has(parentKey))
+      return { error: "子項目は親にできません" };
+    parentCanonical = parentRow.canonical;
+  }
+  return {
+    row: {
+      canonical,
+      aliases: cleanNames.slice(1),
+      parent: parentCanonical,
+      category: categoryName,
+    },
+  };
 }
 function mealOrder(meal) {
   const idx = MEALS.indexOf(meal || "");
@@ -459,7 +616,7 @@ function seedMockData() {
   return {
     recipes,
     plans,
-    aliases: SEED_ALIASES,
+    aliases: [],
     pantry,
     settings: { pantryFolderId: "", pantryFolderName: "" },
   };
@@ -479,6 +636,11 @@ const state = {
   gasUrl: "",
   isMock: true,
   data: { recipes: [], plans: [], aliases: [], pantry: [], settings: {} },
+  // 保存されている表記ゆれ項目（保存対象）。
+  // data.aliases は名前の取り合い等をそろえた実効の別名表。
+  aliasRows: [],
+  aliasEditingCanonical: "", // 表記ゆれタブで編集中の項目（代表表記）
+  aliasOpenCategories: null, // 開いているカテゴリ（null = 初回は全部開く）
   folderOptions: [],
   pantryLowMsg: "",
   pantrySendErrors: [],
@@ -662,7 +824,11 @@ function loadMock() {
   return data;
 }
 function saveMock() {
-  localStorage.setItem(LS.mock, JSON.stringify(state.data));
+  // aliases は保存対象の行だけを入れる（data.aliases は実効の別名表）
+  localStorage.setItem(
+    LS.mock,
+    JSON.stringify({ ...state.data, aliases: state.aliasRows }),
+  );
 }
 
 async function loadData() {
@@ -684,12 +850,13 @@ async function loadData() {
     state.data = {
       recipes: data.recipes || [],
       plans: data.plans || [],
-      aliases:
-        data.aliases && data.aliases.length ? data.aliases : SEED_ALIASES,
+      aliases: data.aliases || [],
       pantry: data.pantry || [],
       settings: data.settings || {},
     };
   }
+  state.aliasRows = normalizeAliasRows(state.data.aliases);
+  state.data.aliases = prepareAliasRows(state.aliasRows);
   buildAliasMap(state.data.aliases);
   state.pantryLowPending.clear();
   prunePantryFolderPrompt();
@@ -799,6 +966,11 @@ function applyDeletePantryLocal(name, matchName) {
   state.data.pantry = state.data.pantry.filter(
     (item) => !isSamePantryItem(item, name, matchName),
   );
+}
+function applyAliasesLocal(rows) {
+  state.aliasRows = normalizeAliasRows(rows);
+  state.data.aliases = prepareAliasRows(state.aliasRows);
+  buildAliasMap(state.data.aliases);
 }
 
 async function apiSaveRecipe(recipe) {
@@ -929,6 +1101,19 @@ async function apiDeletePantry(name, matchName) {
   }
   const res = await gasPost("deletePantry", { name, matchName: match });
   applyDeletePantryLocal(name, match);
+  return res;
+}
+// 表記ゆれ項目を全件置き換えで保存する。
+async function apiSaveAliases(rows) {
+  assertEnvWritable();
+  const userRows = normalizeAliasRows(rows);
+  if (state.isMock) {
+    applyAliasesLocal(userRows);
+    saveMock();
+    return { ok: true };
+  }
+  const res = await gasPost("saveAliases", { aliases: userRows });
+  applyAliasesLocal(userRows);
   return res;
 }
 
@@ -2525,7 +2710,7 @@ function switchView(view) {
   document
     .querySelectorAll(".tab")
     .forEach((t) => t.classList.toggle("is-active", t.dataset.view === view));
-  ["list", "pantry", "calendar", "settings"].forEach((v) => {
+  ["list", "calendar", "pantry", "aliases", "settings"].forEach((v) => {
     $("view-" + v).hidden = v !== view;
   });
   updateBackToTopVisibility();
@@ -2536,6 +2721,7 @@ function renderAll() {
   renderIngredientDatalist();
   renderPantryFolderSetting();
   renderPantry();
+  renderAliases();
   renderList();
   renderPantryResults();
   renderCalendar();
@@ -2921,6 +3107,327 @@ async function addPantryItem() {
   }
 }
 
+/* ---------- 表記ゆれ ---------- */
+function aliasCategoryLabel(row) {
+  return String((row && row.category) || "").trim() || "未分類";
+}
+// カテゴリ未設定の子項目は、親のカテゴリにまとめる
+function aliasEffectiveCategory(row, rows) {
+  const byCanonical = new Map(
+    (rows || []).map((r) => [normalizeName(r.canonical), r]),
+  );
+  let current = row;
+  const seen = new Set();
+  while (current && !seen.has(normalizeName(current.canonical))) {
+    seen.add(normalizeName(current.canonical));
+    const category = String(current.category || "").trim();
+    if (category) return category;
+    current = byCanonical.get(normalizeName(current.parent || ""));
+  }
+  return "未分類";
+}
+function aliasCategoryOrder(categories) {
+  const rank = (name) => {
+    const idx = ALIAS_CATEGORIES.indexOf(name);
+    if (idx >= 0) return idx;
+    return name === "未分類" ? 999 : 100;
+  };
+  return [...categories].sort(
+    (a, b) => rank(a) - rank(b) || a.localeCompare(b, "ja"),
+  );
+}
+// 階層順（親→子）に並べた { row, depth } の一覧。
+// 親が同じグループ内に無い項目は、そのグループのルートとして扱う。
+function aliasTreeEntries(rows) {
+  const byCanonical = new Map(
+    rows.map((row) => [normalizeName(row.canonical), row]),
+  );
+  const childrenByParent = new Map();
+  const roots = [];
+  rows.forEach((row) => {
+    const parentKey = normalizeName(row.parent || "");
+    if (parentKey && byCanonical.has(parentKey) && parentKey !== normalizeName(row.canonical)) {
+      if (!childrenByParent.has(parentKey))
+        childrenByParent.set(parentKey, []);
+      childrenByParent.get(parentKey).push(row);
+    } else {
+      roots.push(row);
+    }
+  });
+  const entries = [];
+  const visited = new Set();
+  const walk = (row, depth) => {
+    const key = normalizeName(row.canonical);
+    if (visited.has(key)) return;
+    visited.add(key);
+    entries.push({ row, depth });
+    (childrenByParent.get(key) || []).forEach((child) =>
+      walk(child, depth + 1),
+    );
+  };
+  roots.forEach((row) => walk(row, 0));
+  // 循環等でたどり着けなかった行も落とさない
+  rows.forEach((row) => walk(row, 0));
+  return entries;
+}
+function renderAliasParentOptions() {
+  const select = $("alias-parent");
+  if (!select) return;
+  const previous = select.value;
+  const editing = state.aliasEditingCanonical;
+  const excluded = editing
+    ? aliasDescendantKeys(state.data.aliases, editing)
+    : new Set();
+  if (editing) excluded.add(normalizeName(editing));
+  const options = aliasTreeEntries(state.data.aliases || [])
+    .filter(({ row }) => !excluded.has(normalizeName(row.canonical)))
+    .map(
+      ({ row, depth }) =>
+        `<option value="${esc(row.canonical)}">${esc("　".repeat(depth) + row.canonical)}</option>`,
+    )
+    .join("");
+  select.innerHTML = `<option value="">なし</option>${options}`;
+  if ([...select.options].some((o) => o.value === previous))
+    select.value = previous;
+}
+function renderAliases() {
+  const box = typeof document !== "undefined" ? $("alias-list") : null;
+  if (!box) return;
+  const rows = state.data.aliases || [];
+  // カテゴリ候補（定番＋登録済みカテゴリ）
+  const categoryOptions = [
+    ...new Set([
+      ...ALIAS_CATEGORIES,
+      ...rows.map((row) => String(row.category || "").trim()).filter(Boolean),
+    ]),
+  ];
+  $("alias-categories").innerHTML = categoryOptions
+    .map((c) => `<option value="${esc(c)}"></option>`)
+    .join("");
+  renderAliasParentOptions();
+
+  const query = normalizeName(($("alias-search") || {}).value || "");
+  let visible = rows;
+  if (query) {
+    const byCanonical = new Map(
+      rows.map((row) => [normalizeName(row.canonical), row]),
+    );
+    const visibleKeys = new Set();
+    rows.forEach((row) => {
+      const haystacks = [...aliasRowNames(row), aliasEffectiveCategory(row, rows)];
+      if (!haystacks.some((h) => normalizeName(h).includes(query))) return;
+      // 該当項目と、その祖先・子孫を表示する
+      visibleKeys.add(normalizeName(row.canonical));
+      let parent = byCanonical.get(normalizeName(row.parent || ""));
+      while (parent && !visibleKeys.has(normalizeName(parent.canonical))) {
+        visibleKeys.add(normalizeName(parent.canonical));
+        parent = byCanonical.get(normalizeName(parent.parent || ""));
+      }
+      aliasDescendantKeys(rows, row.canonical).forEach((key) =>
+        visibleKeys.add(key),
+      );
+    });
+    visible = rows.filter((row) =>
+      visibleKeys.has(normalizeName(row.canonical)),
+    );
+  }
+
+  if (!visible.length) {
+    box.innerHTML = `<p class="empty">${query ? "見つかりません。" : "未登録"}</p>`;
+    return;
+  }
+  const groups = new Map();
+  visible.forEach((row) => {
+    const category = aliasEffectiveCategory(row, rows);
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(row);
+  });
+  const categories = aliasCategoryOrder([...groups.keys()]);
+  if (state.aliasOpenCategories === null)
+    state.aliasOpenCategories = new Set(categories);
+  box.innerHTML = categories
+    .map((category) => {
+      const groupRows = groups.get(category);
+      const open = query || state.aliasOpenCategories.has(category);
+      const entries = aliasTreeEntries(groupRows)
+        .map(({ row, depth }) => {
+          const names = aliasRowNames(row).join("＝");
+          return `<div class="alias-row" style="margin-left:${Math.min(depth, 6) * 1.2}rem">
+            <span class="alias-names">${esc(names)}</span>
+            <span class="alias-actions">
+              <button type="button" class="btn btn-small" data-alias-edit="${esc(row.canonical)}">編集</button>
+              <button type="button" class="btn btn-small btn-danger" data-alias-delete="${esc(row.canonical)}">削除</button>
+            </span>
+          </div>`;
+        })
+        .join("");
+      return `<details class="alias-group" data-alias-category="${esc(category)}"${open ? " open" : ""}>
+        <summary>${esc(category)}（${groupRows.length}件）</summary>
+        ${entries}
+      </details>`;
+    })
+    .join("");
+  box.querySelectorAll(".alias-group").forEach((el) => {
+    el.addEventListener("toggle", () => {
+      if (query) return; // 検索中の開閉は通常表示の状態に影響させない
+      if (el.open) state.aliasOpenCategories.add(el.dataset.aliasCategory);
+      else state.aliasOpenCategories.delete(el.dataset.aliasCategory);
+    });
+  });
+  box.querySelectorAll("[data-alias-edit]").forEach((el) => {
+    el.addEventListener("click", () => startEditAlias(el.dataset.aliasEdit));
+  });
+  box.querySelectorAll("[data-alias-delete]").forEach((el) => {
+    el.addEventListener("click", () => deleteAlias(el.dataset.aliasDelete));
+  });
+}
+function resetAliasForm() {
+  state.aliasEditingCanonical = "";
+  $("alias-names").value = "";
+  $("alias-category").value = "";
+  renderAliasParentOptions();
+  $("alias-parent").value = "";
+  $("alias-save").innerHTML =
+    '<i class="fa-solid fa-plus" aria-hidden="true"></i>追加';
+  $("alias-cancel").hidden = true;
+}
+function startEditAlias(canonical) {
+  const row = (state.aliasRows || []).find(
+    (r) => normalizeName(r.canonical) === normalizeName(canonical),
+  );
+  if (!row) return;
+  state.aliasEditingCanonical = row.canonical;
+  $("alias-names").value = aliasRowNames(row).join(", ");
+  $("alias-category").value = row.category || "";
+  renderAliasParentOptions();
+  $("alias-parent").value = row.parent || "";
+  $("alias-save").innerHTML =
+    '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>保存';
+  $("alias-cancel").hidden = false;
+  $("alias-msg").textContent = "";
+  $("alias-names").focus();
+}
+async function submitAliasForm(e) {
+  e.preventDefault();
+  const names = parseAliasNames($("alias-names").value);
+  const result = validateAliasInput(
+    names,
+    $("alias-parent").value,
+    $("alias-category").value,
+    state.aliasEditingCanonical,
+    state.data.aliases,
+  );
+  if (result.error) {
+    $("alias-msg").textContent = result.error;
+    return;
+  }
+  // カテゴリ未入力で親があれば、親のカテゴリを引き継ぐ
+  if (!result.row.category && result.row.parent) {
+    const parentRow = (state.data.aliases || []).find(
+      (row) => normalizeName(row.canonical) === normalizeName(result.row.parent),
+    );
+    if (parentRow)
+      result.row.category = aliasEffectiveCategory(
+        parentRow,
+        state.data.aliases,
+      );
+    if (result.row.category === "未分類") result.row.category = "";
+  }
+  const editing = state.aliasEditingCanonical;
+  let rows = (state.aliasRows || []).map((row) => ({ ...row }));
+  if (editing) {
+    rows = rows.map((row) => {
+      if (normalizeName(row.canonical) === normalizeName(editing))
+        return result.row;
+      // 代表表記が変わったら、子項目の親も追随させる
+      if (normalizeName(row.parent || "") === normalizeName(editing))
+        return { ...row, parent: result.row.canonical };
+      return row;
+    });
+  } else {
+    rows.push(result.row);
+  }
+  const saveBtn = $("alias-save");
+  saveBtn.disabled = true;
+  try {
+    await apiSaveAliases(rows);
+    if (state.aliasOpenCategories)
+      state.aliasOpenCategories.add(aliasCategoryLabel(result.row));
+    resetAliasForm();
+    $("alias-msg").textContent = "保存しました。";
+    renderAll();
+  } catch (err) {
+    $("alias-msg").textContent = "保存エラー: " + err.message;
+  } finally {
+    saveBtn.disabled = false;
+  }
+}
+async function deleteAlias(canonical) {
+  const row = (state.aliasRows || []).find(
+    (r) => normalizeName(r.canonical) === normalizeName(canonical),
+  );
+  if (!row) return;
+  if (!confirm(`「${row.canonical}」を削除しますか？`)) return;
+  const descendantKeys = aliasDescendantKeys(state.data.aliases, canonical);
+  let rows = (state.aliasRows || []).map((r) => ({ ...r }));
+  if (descendantKeys.size) {
+    const deleteTogether = confirm(
+      "子項目もあります。子項目も一緒に削除しますか？\nOK：一緒に削除／キャンセル：子項目を親なしにして残す",
+    );
+    if (deleteTogether) {
+      rows = rows.filter(
+        (r) =>
+          normalizeName(r.canonical) !== normalizeName(canonical) &&
+          !descendantKeys.has(normalizeName(r.canonical)),
+      );
+    } else {
+      rows = rows
+        .filter((r) => normalizeName(r.canonical) !== normalizeName(canonical))
+        .map((r) =>
+          normalizeName(r.parent || "") === normalizeName(canonical)
+            ? { ...r, parent: "" }
+            : r,
+        );
+    }
+  } else {
+    rows = rows.filter(
+      (r) => normalizeName(r.canonical) !== normalizeName(canonical),
+    );
+  }
+  try {
+    await apiSaveAliases(rows);
+    if (
+      normalizeName(state.aliasEditingCanonical) === normalizeName(canonical)
+    )
+      resetAliasForm();
+    $("alias-msg").textContent = "削除しました。";
+    renderAll();
+  } catch (err) {
+    alert("エラー: " + err.message);
+  }
+}
+async function deleteAllAliases() {
+  const count = (state.aliasRows || []).length;
+  if (!count) {
+    $("alias-msg").textContent = "削除する項目がありません。";
+    return;
+  }
+  if (
+    !confirm(
+      `表記ゆれ${count}件をすべて削除しますか？\n旧データの一括削除用です。元に戻せません。`,
+    )
+  )
+    return;
+  try {
+    await apiSaveAliases([]);
+    resetAliasForm();
+    $("alias-msg").textContent = "すべて削除しました。";
+    renderAll();
+  } catch (err) {
+    alert("エラー: " + err.message);
+  }
+}
+
 /* ---------- 設定 ---------- */
 function renderSettings() {
   $("env-override").value = localStorage.getItem(LS.envOverride) || "auto";
@@ -3027,6 +3534,15 @@ function init() {
       }
     }),
   );
+
+  preventEnterSubmit($("alias-form"));
+  $("alias-form").addEventListener("submit", submitAliasForm);
+  $("alias-cancel").addEventListener("click", () => {
+    resetAliasForm();
+    $("alias-msg").textContent = "";
+  });
+  $("alias-search").addEventListener("input", renderAliases);
+  $("alias-delete-all").addEventListener("click", deleteAllAliases);
 
   $("cal-prev").addEventListener("click", () => moveCalendar(-1));
   $("cal-next").addEventListener("click", () => moveCalendar(1));
@@ -3259,6 +3775,8 @@ function init() {
     state.gasEnv = "";
     state.envMismatch = false;
     state.data = loadMock();
+    state.aliasRows = normalizeAliasRows(state.data.aliases);
+    state.data.aliases = prepareAliasRows(state.aliasRows);
     buildAliasMap(state.data.aliases);
     renderAll();
   });
@@ -3272,6 +3790,14 @@ if (typeof document !== "undefined") {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     normalizeName,
+    normalizeAliasRows,
+    prepareAliasRows,
+    parseAliasNames,
+    validateAliasInput,
+    aliasDescendantKeys,
+    aliasTreeEntries,
+    aliasCategoryLabel,
+    aliasEffectiveCategory,
     buildAliasMap,
     resolveName,
     namesMatch,
@@ -3313,6 +3839,6 @@ if (typeof module !== "undefined" && module.exports) {
     applyDeletePantryLocal,
     dataUrlBytes,
     MEALS,
-    SEED_ALIASES,
+    ALIAS_CATEGORIES,
   };
 }
