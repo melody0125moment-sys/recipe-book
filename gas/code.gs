@@ -45,6 +45,8 @@ var SHEETS = {
     "author",
     // servings（何人前か、デフォルト2）も末尾追加。旧データは空→2として扱う。
     "servings",
+    // wantToMake（作りたいフラグ、TRUEで有効）も末尾追加。旧データは空＝オフ。
+    "wantToMake",
   ],
   ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "sort"],
   // aliases: canonical=代表表記, aliases=同列の別名（カンマ区切り）,
@@ -58,7 +60,7 @@ var SHEETS = {
     "date",
     "status",
     "memo",
-    // meal（朝/ブランチ/昼/夜）は既存シートのデータがずれないよう末尾に追加する。
+    // meal（朝/ブランチ/昼/夜/おやつ）は既存シートのデータがずれないよう末尾に追加する。
     // 既存シートでも setupSheets を再実行すれば見出しの末尾に足される。
     "meal",
   ],
@@ -167,9 +169,23 @@ function doPost(e) {
     switch (action) {
       case "saveRecipe":
         return json_(
-          withLock_(function () {
-            return saveRecipe_(payload);
-          }),
+          withLock_(
+            function () {
+              return saveRecipe_(payload);
+            },
+            // 長く待たせるとブラウザ側が先に切れて「Load failed」になりやすい。
+            // 競合時は早めに返し、フロントが同じレシピIDで再送する。
+            30000,
+          ),
+        );
+      case "setWantToMake":
+        return json_(
+          withLock_(
+            function () {
+              return setWantToMake_(payload);
+            },
+            15000,
+          ),
         );
       case "deleteRecipe":
         return json_(
@@ -193,13 +209,13 @@ function doPost(e) {
         return json_(
           withLock_(function () {
             return savePantry_(payload);
-          }),
+          }, 15000),
         );
       case "deletePantry":
         return json_(
           withLock_(function () {
             return deletePantry_(payload);
-          }),
+          }, 15000),
         );
       case "saveAliases":
         return json_(
@@ -240,12 +256,12 @@ function json_(obj) {
     ContentService.MimeType.JSON,
   );
 }
-function withLock_(fn) {
+function withLock_(fn, waitMs) {
   var lock = LockService.getScriptLock();
   try {
-    // シート書き込みだけをロックする。外部通信はロック外で行う前提で、
-    // 待ち時間は十分長く取る。
-    lock.waitLock(120000);
+    // シート書き込みだけをロックする。外部通信はロック外で行う前提。
+    // 常備食品のような軽い書き込みは長く待たせず、フロント側で再送する。
+    lock.waitLock(waitMs || 120000);
   } catch (err) {
     throw new Error(
       "他の保存が終わるまで少し待って、もう一度保存してください",
@@ -300,23 +316,33 @@ function dateStr_(value) {
 }
 function upsertRow_(name, id, rowValues) {
   var sheet = sheet_(name);
-  var values = sheet.getDataRange().getValues();
-  for (var i = 1; i < values.length; i++) {
-    if (String(values[i][0]) === String(id)) {
-      sheet.getRange(i + 1, 1, 1, rowValues.length).setValues([rowValues]);
+  var lastRow = sheet.getLastRow();
+  // ID列だけ読む。レシピ保存のたびにシート全体（全列）を読まない。
+  var ids =
+    lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).getValues() : [];
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) {
+      sheet.getRange(i + 2, 1, 1, rowValues.length).setValues([rowValues]);
       return;
     }
   }
-  sheet.appendRow(rowValues);
+  sheet
+    .getRange(Math.max(lastRow, 1) + 1, 1, 1, rowValues.length)
+    .setValues([rowValues]);
 }
 function deleteRowsWhere_(name, columnIndex, value) {
   var sheet = sheet_(name);
-  var values = sheet.getDataRange().getValues();
+  var lastRow = sheet.getLastRow();
+  // 判定に必要な1列だけ読む（材料シート全体を読まない）。
+  var values =
+    lastRow > 1
+      ? sheet.getRange(2, columnIndex + 1, lastRow - 1, 1).getValues()
+      : [];
   // 対象行を集め、連続している分はまとめて消す
   // （deleteRowを1行ずつ呼ぶと材料が多いレシピで遅くなるため）
   var rows = [];
-  for (var i = 1; i < values.length; i++) {
-    if (String(values[i][columnIndex]) === String(value)) rows.push(i + 1);
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0]) === String(value)) rows.push(i + 2);
   }
   for (var j = rows.length - 1; j >= 0; ) {
     var end = rows[j];
@@ -364,6 +390,7 @@ function listAll_() {
       memo: String(r.memo || ""),
       author: String(r.author || ""),
       servings: Number(r.servings) > 0 ? Number(r.servings) : 2,
+      wantToMake: parseFlag_(r.wantToMake),
       createdAt: dateStr_(r.createdAt),
       ingredients: byRecipe[r.id] || [],
     };
@@ -436,6 +463,7 @@ function saveRecipe_(payload) {
     today,
     r.author || "",
     Number(r.servings) > 0 ? Number(r.servings) : 2,
+    parseFlag_(r.wantToMake) ? true : "",
   ]);
   deleteRowsWhere_("ingredients", 1, id); // recipeId列
   var sheet = sheet_("ingredients");
@@ -463,6 +491,26 @@ function saveRecipe_(payload) {
     createdAt: r.createdAt || today,
     updatedAt: today,
   };
+}
+
+// 「作りたい」フラグだけを更新する（レシピ全体・材料は触らない）。
+// 既存シートに wantToMake 列が無ければ見出しをそろえて末尾に足す。
+function setWantToMake_(payload) {
+  var id = payload.id;
+  if (!id) throw new Error("idがありません");
+  var want = parseFlag_(payload.wantToMake);
+  var sheet = ensureHeaders_("recipes");
+  var col = SHEETS.recipes.indexOf("wantToMake") + 1;
+  var lastRow = sheet.getLastRow();
+  var ids =
+    lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).getValues() : [];
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) {
+      sheet.getRange(i + 2, col).setValue(want ? true : "");
+      return { ok: true, id: id, wantToMake: want };
+    }
+  }
+  throw new Error("レシピが見つかりませんでした");
 }
 
 function deleteRecipe_(payload) {
@@ -495,8 +543,12 @@ function deletePlan_(payload) {
   return { ok: true, id: payload.id };
 }
 
-/* ---------- 常備材料 ---------- */
+/* ---------- 常備食品 ---------- */
 // low列の値を真偽値にそろえる（TRUE / true / 1 / "low" を有効とする）
+// 真偽値列の値をそろえる（TRUE / true / 1 を有効とする。空はオフ）
+function parseFlag_(value) {
+  return value === true || value === 1 || value === "TRUE" || value === "true" || value === "1";
+}
 function parseLow_(value) {
   return (
     value === true ||
@@ -511,17 +563,32 @@ function parseLow_(value) {
 function ensureHeaders_(name) {
   var sheet = sheet_(name);
   var headers = SHEETS[name];
-  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  var current =
+    sheet.getLastRow() > 0
+      ? sheet.getRange(1, 1, 1, headers.length).getValues()[0]
+      : [];
+  var matches = headers.every(function (header, i) {
+    return String(current[i] || "") === header;
+  });
+  // 見出しが既に合っていれば書き直さない。
+  // 常備食品の保存ごとに無駄なシート書き込みをしないため。
+  if (!matches) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   return sheet;
 }
 
+function pantryValues_(sheet) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 1) return [];
+  // 常備食品に必要な4列だけ読む（シート全体を読まない）。
+  return sheet.getRange(1, 1, lastRow, SHEETS.pantry.length).getValues();
+}
 function savePantry_(payload) {
   var name = String(payload.name || "").trim();
   if (!name) throw new Error("材料名がありません");
   var matchName = String(payload.matchName || "").trim();
   var hasLow = payload.low !== undefined && payload.low !== null;
   var sheet = ensureHeaders_("pantry");
-  var values = sheet.getDataRange().getValues();
+  var values = pantryValues_(sheet);
   var headers = values.length ? values[0].map(String) : SHEETS.pantry;
   var matchCol = headers.indexOf("matchName");
   var lowCol = headers.indexOf("low");
@@ -567,16 +634,28 @@ function deletePantry_(payload) {
   if (!name) throw new Error("材料名がありません");
   var matchName = String(payload.matchName || "").trim();
   var sheet = sheet_("pantry");
-  var values = sheet.getDataRange().getValues();
+  var values = pantryValues_(sheet);
   var headers = values.length ? values[0].map(String) : [];
   var matchCol = headers.indexOf("matchName");
-  for (var i = values.length - 1; i >= 1; i--) {
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]).trim() !== name) continue;
     var rowMatch =
       matchCol >= 0 ? String(values[i][matchCol] || "").trim() : "";
     // 照合名が指定されていれば組み合わせで消す。旧データ（matchNameなし）は
     // 名前が一致すれば消す（照合名はアプリ側で名前から導出されているため）。
-    if (!matchName || !rowMatch || rowMatch === matchName) sheet.deleteRow(i + 1);
+    if (!matchName || !rowMatch || rowMatch === matchName) rows.push(i + 1);
+  }
+  // 連続行はまとめて消す。
+  for (var j = rows.length - 1; j >= 0; ) {
+    var end = rows[j];
+    var start = end;
+    while (j > 0 && rows[j - 1] === start - 1) {
+      j--;
+      start = rows[j];
+    }
+    sheet.deleteRows(start, end - start + 1);
+    j--;
   }
   return { ok: true };
 }
@@ -680,6 +759,26 @@ function saveSettings_(payload) {
 // アプリで選んで縮小した写真（base64）を、環境ごとのドライブフォルダに保存し、
 // 表示用URLを返す。レシピの photoUrl にはこのURLだけが入る。
 // 保存したファイルは「リンクを知っている人が閲覧できる」共有設定になる。
+function photoFolder_(folderName, isProd) {
+  // フォルダIDをスクリプトプロパティに覚えて、毎回の名前検索を避ける。
+  var key = isProd ? "PHOTO_FOLDER_ID_PROD" : "PHOTO_FOLDER_ID_DEV";
+  var props = PropertiesService.getScriptProperties();
+  var folderId = props.getProperty(key) || "";
+  if (folderId) {
+    try {
+      var cached = DriveApp.getFolderById(folderId);
+      if (!cached.isTrashed()) return cached;
+    } catch (err) {
+      // フォルダが消えている場合は下の検索・作成へ進む
+    }
+  }
+  var folders = DriveApp.getFoldersByName(folderName);
+  var folder = folders.hasNext()
+    ? folders.next()
+    : DriveApp.createFolder(folderName);
+  props.setProperty(key, folder.getId());
+  return folder;
+}
 function uploadPhoto_(payload) {
   var base64 = String(payload.base64 || "");
   // dataURL形式で来た場合は接頭辞を外す
@@ -711,22 +810,48 @@ function uploadPhoto_(payload) {
     throw new Error("写真が大きすぎます。もう少し小さい写真を選んでください");
 
   // 環境ごとにフォルダを分ける（開発用と本番用で写真が混ざらないように）
-  var folderName =
-    prop_("ENV") === "prod"
-      ? "recipe-book-photos-prod"
-      : "recipe-book-photos-dev";
-  var folders = DriveApp.getFoldersByName(folderName);
-  var folder = folders.hasNext()
-    ? folders.next()
-    : DriveApp.createFolder(folderName);
+  var isProd = prop_("ENV") === "prod";
+  var folderName = isProd
+    ? "recipe-book-photos-prod"
+    : "recipe-book-photos-dev";
+  var folder = photoFolder_(folderName, isProd);
 
-  var stamp = Utilities.formatDate(
-    new Date(),
-    "Asia/Tokyo",
-    "yyyyMMdd-HHmmss",
-  );
-  var fileName =
-    stamp + "-" + Utilities.getUuid().slice(0, 8) + "." + extensions[mimeType];
+  // フロントが同じuploadIdで再送したら、同じ名前の既存ファイルを再利用する。
+  // アップロード自体は成功して応答だけ失われた場合でも重複が増えにくい。
+  var uploadId = String(payload.uploadId || "")
+    .replace(/[^A-Za-z0-9_-]/g, "")
+    .slice(0, 80);
+  var fileName = uploadId
+    ? "recipe-book-" + uploadId + "." + extensions[mimeType]
+    : Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyyMMdd-HHmmss") +
+      "-" +
+      Utilities.getUuid().slice(0, 8) +
+      "." +
+      extensions[mimeType];
+  if (uploadId) {
+    var existingFiles = folder.getFilesByName(fileName);
+    if (existingFiles.hasNext()) {
+      var existing = existingFiles.next();
+      if (
+        existing.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK
+      ) {
+        existing.setSharing(
+          DriveApp.Access.ANYONE_WITH_LINK,
+          DriveApp.Permission.VIEW,
+        );
+      }
+      var existingId = existing.getId();
+      var existingUrl =
+        "https://drive.google.com/thumbnail?id=" + existingId + "&sz=w1000";
+      return {
+        ok: true,
+        fileId: existingId,
+        url: existingUrl,
+        photoUrl: existingUrl,
+        reused: true,
+      };
+    }
+  }
   var blob = Utilities.newBlob(bytes, mimeType, fileName);
   var file = folder.createFile(blob);
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
@@ -968,7 +1093,7 @@ function sendToShopping_(payload) {
   return { ok: true, memoIds: memoIds, itemCount: items.length };
 }
 
-/* ---------- 常備材料「なくなりそう」の補充送信 ---------- */
+/* ---------- 常備食品「なくなりそう」の補充送信 ---------- */
 // 補充先フォルダへ、表示名そのままのメモ＋アイテムを1件作る（重要度：高）。
 // 同じ材料が既に送られていれば重複追加しない。
 // 「十分」に戻したときにメモ側のアイテムを消す処理は無い（買い物メモ側でチェックする運用）。
@@ -980,9 +1105,9 @@ function sendPantryLow_(payload) {
   var folderName = String(payload.folderName || settings.pantryFolderName || "");
   if (!folderId)
     throw new Error(
-      "常備材料の補充先フォルダが未設定です。設定画面で選んでください",
+      "常備食品の補充先フォルダが未設定です。設定画面で選んでください",
     );
-  var note = "常備材料の補充";
+  var note = "常備食品の補充";
 
   // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）。
   // 判定は payload の folderName で行う（設定値へのフォールバックでは判定しない）。
@@ -990,21 +1115,24 @@ function sendPantryLow_(payload) {
 
   var data = shoppingGet_();
   var memos = data.memos || [];
-  // 新形式: 材料名のメモ（noteが「常備材料の補充」）
+  // 材料名のメモ（noteが「常備食品の補充」。改名前の「常備材料の補充」も重複とみなす）
   var exists = memos.some(function (m) {
+    var memoNote = String(m.note || "");
     return (
       String(m.folderId || "") === folderId &&
       String(m.title || "") === name &&
-      String(m.note || "").indexOf(note) === 0
+      (memoNote.indexOf(note) === 0 ||
+        memoNote.indexOf("常備材料の補充") === 0)
     );
   });
   // 旧形式: 「常備材料」メモの中に同じアイテムがある場合も重複とみなす
   if (!exists) {
     var legacyMemoIds = memos
       .filter(function (m) {
+        var title = String(m.title || "");
         return (
           String(m.folderId || "") === folderId &&
-          String(m.title || "") === "常備材料"
+          (title === "常備材料" || title === "常備食品")
         );
       })
       .map(function (m) {

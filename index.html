@@ -42,7 +42,7 @@
           >カレンダー
         </button>
         <button class="tab" data-view="pantry" type="button">
-          <i class="fa-solid fa-jar" aria-hidden="true"></i>常備材料
+          <i class="fa-solid fa-jar" aria-hidden="true"></i>常備食品
         </button>
         <button class="tab" data-view="aliases" type="button">
           <i class="fa-solid fa-code-branch" aria-hidden="true"></i>表記ゆれ
@@ -114,11 +114,14 @@
         </p>
       </section>
 
-      <!-- 常備材料 -->
+      <!-- 常備食品 -->
       <section id="view-pantry" class="view" hidden>
         <div class="card">
-          <h2>常備材料</h2>
-          <p class="muted">常にある材料を登録。カート＋で補充リストへ。</p>
+          <h2>常備食品</h2>
+          <p class="muted desc-text">
+            <span class="desc-line">常にある食品を登録。</span
+            ><span class="desc-line">カート＋で補充リストへ。</span>
+          </p>
           <div class="pantry-input-row">
             <div class="ingredient-name-combo">
               <input
@@ -127,7 +130,7 @@
                 type="text"
                 placeholder="材料名"
                 title="例：パスタ（1.6mm）"
-                aria-label="常備材料の名前"
+                aria-label="常備食品の名前"
                 autocomplete="off"
                 role="combobox"
                 aria-autocomplete="list"
@@ -203,12 +206,40 @@
       <section id="view-aliases" class="view" hidden>
         <div class="card">
           <h2>表記ゆれ</h2>
-          <p class="muted">
-            同じ意味の名前をまとめます。親を設定すると、常備にある子の材料で、親の名前のレシピも揃っている扱いになります。
+          <p class="muted desc-text">
+            <span class="desc-line">同じ意味の名前をまとめます。</span
+            ><span class="desc-line"
+              >親を設定すると、常備食品にある子で</span
+            ><span class="desc-line"
+              >親の名前のレシピも揃った扱いになります。</span
+            >
           </p>
-          <form id="alias-form" class="alias-form">
-            <div class="field">
-              <span class="field-label">名前（最初の名前が代表）</span>
+          <form id="alias-form" class="alias-form" data-mode="single">
+            <div class="alias-mode-switch" role="group" aria-label="登録方法">
+              <button
+                id="alias-mode-single"
+                class="alias-mode-btn is-active"
+                type="button"
+                aria-pressed="true"
+              >
+                1項目を登録
+              </button>
+              <button
+                id="alias-mode-bulk"
+                class="alias-mode-btn"
+                type="button"
+                aria-pressed="false"
+              >
+                親子まとめて登録
+              </button>
+            </div>
+            <p id="alias-mode-help" class="muted alias-mode-help">
+              同じ意味の名前を1項目にまとめます。親は任意です。
+            </p>
+            <div class="field alias-name-field">
+              <span id="alias-name-label" class="field-label"
+                >名前（同じ意味の名前）</span
+              >
               <div id="alias-name-chips" class="alias-name-chips"></div>
               <div class="alias-name-add-row">
                 <input
@@ -225,7 +256,7 @@
             </div>
             <div class="alias-form-row">
               <div class="field">
-                <label for="alias-parent">親</label>
+                <label id="alias-parent-label" for="alias-parent">親</label>
                 <div class="alias-parent-combo">
                   <input
                     id="alias-parent"
@@ -247,7 +278,7 @@
                 </div>
               </div>
               <label class="field"
-                >カテゴリ
+                ><span id="alias-category-label">カテゴリ</span>
                 <select id="alias-category">
                   <option value="肉">肉</option>
                   <option value="魚介">魚介</option>
@@ -261,7 +292,7 @@
                 </select>
               </label>
             </div>
-            <div class="btn-row">
+            <div class="btn-row alias-form-actions">
               <button id="alias-save" class="btn btn-primary" type="submit">
                 <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
               </button>
@@ -332,9 +363,11 @@
         </div>
         <div class="card">
           <h2>補充先</h2>
-          <p class="muted">
-            「なくなりそう」の送り先。<br />
-            開発では「テスト」フォルダのみ送信可。
+          <p class="muted desc-text">
+            <span class="desc-line">「なくなりそう」の送り先。</span
+            ><span class="desc-line"
+              >開発では「テスト」フォルダのみ送信可。</span
+            >
           </p>
           <label class="field"
             >補充先フォルダ
