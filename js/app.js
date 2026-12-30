@@ -39,7 +39,6 @@ const RECIPE_TAGS = [
   "作り置き",
   "お弁当",
   "節約",
-  "おもてなし",
 ];
 
 // 別名表の初期データ（canonical = 代表表記）。シートの aliases タブでも管理できる。
@@ -634,6 +633,10 @@ function filteredRecipes() {
     list.sort(
       (a, b) => (Number(a.timeMin) || 9999) - (Number(b.timeMin) || 9999),
     );
+  } else if (sort === "old") {
+    list.sort((a, b) =>
+      String(a.createdAt || "").localeCompare(String(b.createdAt || "")),
+    );
   } else if (sort === "old-cooked") {
     list.sort((a, b) =>
       (cookedStats(a.id).last || "0000-00-00").localeCompare(
@@ -674,9 +677,9 @@ function cardHtml(recipe) {
     ${photo}
     <div class="card-body">
       <p class="card-title">${esc(recipe.title)}</p>
-      ${recipe.author ? `<div class="card-author">${esc(recipe.author)}</div>` : ""}
+      <div class="card-author">${esc(recipe.author || "")}</div>
       <div class="card-meta">${meta}</div>
-      ${tags ? `<div class="tag-list">${tags}</div>` : ""}
+      <div class="tag-list">${tags}</div>
     </div>
   </button>`;
 }

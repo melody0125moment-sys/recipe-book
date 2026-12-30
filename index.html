@@ -48,7 +48,7 @@
           <input
             id="search-input"
             type="search"
-            placeholder="キーワード・材料名・開発者で検索（例：ねぎ）"
+            placeholder="キーワード・材料名・開発者で検索"
             autocomplete="off"
           />
           <div class="filter-row">
@@ -64,8 +64,9 @@
               <option value="240">4時間以内</option>
             </select>
             <select id="filter-sort" aria-label="並び順">
-              <option value="new">新しい順</option>
-              <option value="old-cooked">しばらく作ってない順</option>
+              <option value="new">登録が新しい順</option>
+              <option value="old">登録が古い順</option>
+              <option value="old-cooked">久しぶり順</option>
               <option value="time">時間が短い順</option>
             </select>
           </div>
@@ -90,7 +91,7 @@
               id="have-input"
               type="text"
               list="ingredient-names"
-              placeholder="例：玉ねぎ"
+              placeholder="材料名"
               autocomplete="off"
             />
             <button id="have-add" class="btn btn-primary" type="button">
@@ -238,7 +239,6 @@
               id="f-title"
               type="text"
               required
-              placeholder="例：チキンカレー"
             />
           </label>
           <label class="field"
@@ -246,7 +246,6 @@
             <input
               id="f-author"
               type="text"
-              placeholder="例：リュウジ、栗原はるみ、お母さん"
               autocomplete="off"
             />
           </label>

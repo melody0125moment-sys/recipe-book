@@ -194,7 +194,7 @@ legend {
 }
 .btn-small {
   padding: 0.3rem 0.7rem;
-  font-size: 0.85rem;
+  font-size: 0.92rem;
 }
 .btn-danger {
   color: #a33;
@@ -251,8 +251,8 @@ legend {
 
 .recipe-grid {
   display: grid;
-  gap: 0.6rem;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 }
 .recipe-card {
   background: var(--surface);
@@ -263,34 +263,42 @@ legend {
   text-align: left;
   padding: 0;
   width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 .recipe-card:hover {
   border-color: #cfc2ab;
 }
 .card-photo {
   width: 100%;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
   object-fit: cover;
+  flex: none;
   display: block;
   background: #f0e7d8;
 }
 .card-photo-placeholder {
   width: 100%;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
   background: #f0e7d8;
   color: #b39b78;
-  font-size: 1.4rem;
+  font-size: 1.5rem;
   font-weight: 700;
 }
 .card-body {
-  padding: 0.45rem 0.55rem 0.6rem;
+  padding: 0.55rem 0.65rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 .card-title {
   font-weight: 700;
-  font-size: 0.85rem;
+  font-size: 0.92rem;
   line-height: 1.35;
   margin: 0 0 0.15rem;
   display: -webkit-box;
@@ -301,32 +309,43 @@ legend {
 }
 .card-author {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
+  min-height: 1.2em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .card-meta {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
+  min-height: 1.2em;
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
-.tag-list {
+.recipe-card .tag-list {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  margin-top: 0.35rem;
+  margin-top: auto;
+  padding-top: 0.4rem;
+  min-height: 1.35rem;
+  align-content: flex-start;
 }
 .tag {
-  font-size: 0.62rem;
+  font-size: 0.68rem;
   background: #f3ecdf;
   color: #7a5c33;
   border-radius: 999px;
   padding: 0.02rem 0.45rem;
 }
 
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.35rem;
+}
 /* 詳細画面ではメタ・タグを通常サイズに戻す */
 #detail-body .card-meta {
   font-size: 0.85rem;
