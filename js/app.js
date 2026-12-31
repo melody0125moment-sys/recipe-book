@@ -1869,7 +1869,7 @@ async function apiRegisterFoodMasterItem(name, options = {}) {
     appended.item;
 }
 
-// 既存レシピの材料（メイン・サブ・＋α）と常備食品のうち、
+// 既存レシピの材料（メイン・代替・＋α）と常備食品のうち、
 // 食品マスタに無い名前を集める。旧データの別名と一致する名前も
 // 登録済みとして扱い、重複登録しない。所属は付けず、
 // カテゴリは名前から推測する（分からなければ未分類）。
@@ -2113,7 +2113,7 @@ function matchedPantryNames(name, pantryItems) {
 function isPantryIngredient(name, pantryItems) {
   return matchedPantryNames(name, pantryItems).length > 0;
 }
-// 材料（メイン）が常備食品＋サブ材料の代替で全部揃うか（＋αは含めない）
+// 材料（メイン）が常備食品＋代替材料の代替で全部揃うか（＋αは含めない）
 function isArumonoOk(recipe, pantryItems) {
   const mains = (recipe.ingredients || []).filter((i) => i.kind === "main");
   if (!mains.length) return false;
@@ -2373,7 +2373,7 @@ function recipeMatchesKeyword(recipe, query) {
 }
 // 材料で絞り込む。選択した材料をすべて含むレシピだけを残す（AND条件）。
 // 親子関係も考慮する（例: 「豚肉」を選ぶと「豚バラ」のレシピも出る）。
-// メイン・サブ・＋αのどの材料でも「含む」とみなす。
+// メイン・代替・＋αのどの材料でも「含む」とみなす。
 function recipeMatchesIngredientFilters(recipe, selectedNames) {
   const selected = [...(selectedNames || [])].filter(Boolean);
   if (!selected.length) return true;
@@ -2703,9 +2703,9 @@ function ingredientSection(title, items, mainById) {
     .join("");
   return `<h3>${title}</h3><ul class="ingredient-list">${lis}</ul>`;
 }
-// 材料セクション。代替（サブ材料）があるメイン材料には「代替可」ボタンを付け、
+// 材料セクション。代替材料があるメイン材料には「代替可」ボタンを付け、
 // 押すと材料行の下に代替候補（名前＋分量、常備表示付き）が展開表示される。
-// 代替先が紐付いていないサブ材料は、消えないようセクション末尾に残す。
+// 代替先が紐付いていない代替材料は、消えないようセクション末尾に残す。
 function mainIngredientSection(title, mains, subs, mainById) {
   const subsByMainId = {};
   const orphanSubs = [];
@@ -2743,7 +2743,7 @@ function mainIngredientSection(title, mains, subs, mainById) {
     })
     .join("");
   const orphanHtml = orphanSubs.length
-    ? `<p class="sub-orphan-title">サブ材料</p><ul class="ingredient-list">${orphanSubs
+    ? `<p class="sub-orphan-title">代替材料</p><ul class="ingredient-list">${orphanSubs
         .map((s) => {
           const pantry = pantryMatchHtml(s.name);
           const note = ingredientNoteHtml(s);
@@ -3099,6 +3099,7 @@ function ensureFoodRegisterPanel(key) {
     categorySelect: panel.querySelector(".food-register-category"),
     parentInput: panel.querySelector(".food-register-parent"),
     parentBox: panel.querySelector(".food-register-parent-suggestions"),
+    pantryCheckbox: panel.querySelector(".food-register-pantry-checkbox"),
     message: panel.querySelector(".food-register-msg"),
     submitButton: panel.querySelector(".food-register-submit"),
     cancelButton: panel.querySelector(".food-register-cancel"),
@@ -3121,7 +3122,7 @@ function foodRegisterTargetLabel(input, name) {
   const row = input.closest(".ingredient-row");
   const kind = row ? row.dataset.rowKind : "main";
   const label =
-    kind === "sub" ? "サブ材料" : kind === "plus" ? "＋α材料" : "材料";
+    kind === "sub" ? "代替材料" : kind === "plus" ? "＋α材料" : "材料";
   return `対象：${label}「${name}」`;
 }
 function updateFoodRegisterPanelTarget(panelState) {
@@ -3306,6 +3307,7 @@ function setFoodRegisterPanelDisabled(panelState, disabled) {
     panelState.nameInput,
     panelState.categorySelect,
     panelState.parentInput,
+    panelState.pantryCheckbox,
     panelState.submitButton,
     panelState.cancelButton,
   ].forEach((el) => {
@@ -3324,6 +3326,7 @@ function closeFoodRegisterPanel(key, options = {}) {
   panelState.sourceName = "";
   panelState.nameTouched = false;
   panelState.categoryTouched = false;
+  if (panelState.pantryCheckbox) panelState.pantryCheckbox.checked = false;
   setFoodRegisterPanelMessage(panelState, "");
   setFoodRegisterPanelDisabled(panelState, false);
   return true;
@@ -3334,6 +3337,32 @@ function closeFoodRegisterPanelForInput(input) {
   const panelState = ensureFoodRegisterPanel(key);
   if (panelState && panelState.targetInput === input)
     closeFoodRegisterPanel(key);
+}
+// 登録候補を押したときは、登録パネルが見える位置までスクロールする。
+// レシピ登録・編集ではモーダルのシート内だけを動かし、常備食品では
+// ページ側を動かす。
+function scrollFoodRegisterPanelIntoView(panelState) {
+  if (!panelState || panelState.panel.hidden) return;
+  requestAnimationFrame(() => {
+    if (panelState.panel.hidden) return;
+    const panel = panelState.panel;
+    const sheet = panel.closest(".modal-sheet");
+    if (sheet) {
+      const sheetRect = sheet.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const top =
+        sheet.scrollTop + panelRect.top - sheetRect.top - 12;
+      sheet.scrollTo({
+        top: Math.max(0, top),
+        behavior: scrollBehavior(),
+      });
+    } else {
+      panel.scrollIntoView({
+        behavior: scrollBehavior(),
+        block: "start",
+      });
+    }
+  });
 }
 function openFoodRegisterPanel(input, candidate = {}, options = {}) {
   if (!input || !canRegisterFoodMasterFromInput(input)) return false;
@@ -3361,6 +3390,10 @@ function openFoodRegisterPanel(input, candidate = {}, options = {}) {
       : guessFoodCategory(name),
   );
   panelState.parentInput.value = candidate.parent || "";
+  // 常備食品の追加から開いた場合は、そのまま常備食品へ入れる形を初期値にする。
+  // 材料から開いた場合は、意図せず常備食品へ入らないようオフから始める。
+  if (panelState.pantryCheckbox)
+    panelState.pantryCheckbox.checked = key === "pantry";
   setFoodRegisterPanelMessage(panelState, "");
   setFoodRegisterPanelDisabled(panelState, false);
   closeFoodRegisterParentSuggestions(panelState);
@@ -3368,9 +3401,14 @@ function openFoodRegisterPanel(input, candidate = {}, options = {}) {
   panelState.panel.hidden = false;
   updateIngredientSelectionState(input);
   if (options.focus !== false && panelState.title) {
-    // パネルは材料欄の一番上に出すが、開いたことで画面を勝手に
-    // スクロールさせない。フォーカスもスクロールなしで移す。
+    // フォーカス自体ではスクロールさせず、下の明示スクロールで
+    // パネルの位置まで移動する。
     panelState.title.focus({ preventScroll: true });
+  }
+  if (options.scroll !== false) {
+    // 候補選択時の「元のスクロール位置へ戻す」処理と競合しないよう止める。
+    cancelIngredientInputScrollRestore();
+    scrollFoodRegisterPanelIntoView(panelState);
   }
   return true;
 }
@@ -3400,23 +3438,66 @@ function syncFoodRegisterPanelWithInput(input) {
   }
   updateFoodRegisterPanelTarget(panelState);
 }
-function completeFoodRegisterPanel(panelState, item, created) {
+// 「常備食品に入れる」チェック時の常備食品追加。
+// 既に入っている場合は重複追加せず、その旨だけ返す
+// （「なくなりそう」状態も変えない）。
+async function addFoodToPantry(name) {
+  const canonical = String(name || "").trim();
+  if (
+    (state.data.pantry || []).some((item) =>
+      isSamePantryItem(item, canonical),
+    )
+  )
+    return { already: true };
+  await apiSavePantry(canonical);
+  return { added: true };
+}
+function completeFoodRegisterPanel(panelState, item, created, options = {}) {
   const key = panelState.key;
   const targetInput = panelState.targetInput;
+  const pantryResult = options.pantryResult || null;
+  const pantryError = options.pantryError || null;
   closeFoodRegisterPanel(key, { force: true });
   if (targetInput && targetInput.isConnected) {
-    targetInput.value = item.canonical;
-    setIngredientSelection(targetInput, item.canonical, item.canonical);
+    if (key === "pantry" && pantryResult) {
+      // 常備食品へ入れた場合は追加入力を空けて、続けて登録できるようにする。
+      targetInput.value = "";
+      clearIngredientSelection(targetInput);
+    } else {
+      targetInput.value = item.canonical;
+      setIngredientSelection(targetInput, item.canonical, item.canonical);
+    }
     ingredientNameSelecting = true;
     targetInput.dispatchEvent(new Event("input", { bubbles: true }));
     ingredientNameSelecting = false;
   }
-  const message = created
-    ? `「${item.canonical}」を食品マスタに登録しました。`
-    : `「${item.canonical}」は登録済みのため選択しました。`;
-  showStatus(message);
+  let message;
+  if (pantryResult && pantryResult.added) {
+    message = created
+      ? `「${item.canonical}」を食品マスタと常備食品に登録しました。`
+      : `「${item.canonical}」は食品マスタに登録済みのため選択し、常備食品に入れました。`;
+  } else if (pantryResult && pantryResult.already) {
+    message = created
+      ? `「${item.canonical}」を食品マスタに登録しました。常備食品には登録済みです。`
+      : `「${item.canonical}」は食品マスタ・常備食品とも登録済みのため選択しました。`;
+  } else {
+    message = created
+      ? `「${item.canonical}」を食品マスタに登録しました。`
+      : `「${item.canonical}」は登録済みのため選択しました。`;
+  }
+  if (pantryError) {
+    message +=
+      "常備食品への追加に失敗しました。" +
+      friendlyErrorMessage(pantryError);
+  }
+  showStatus(message, pantryError ? "error" : undefined);
+  if (pantryResult) renderPantryRelated();
   if (key === "pantry") {
-    setInlineMessage("pantry-msg", message);
+    setInlineMessage(
+      "pantry-msg",
+      message,
+      pantryError ? "error" : undefined,
+    );
     if (targetInput && targetInput.isConnected)
       targetInput.focus({ preventScroll: true });
     return;
@@ -3446,6 +3527,9 @@ async function submitFoodRegisterPanel(key) {
   const name = panelState.nameInput.value.trim();
   const category = panelState.categorySelect.value || "";
   const parent = panelState.parentInput.value.trim();
+  const addToPantry = !!(
+    panelState.pantryCheckbox && panelState.pantryCheckbox.checked
+  );
   if (!name) {
     setFoodRegisterPanelMessage(panelState, "食品名を入力してください。", "error");
     panelState.nameInput.focus({ preventScroll: true });
@@ -3464,7 +3548,37 @@ async function submitFoodRegisterPanel(key) {
     return;
   }
   if (!preview.created && preview.item) {
-    completeFoodRegisterPanel(panelState, preview.item, false);
+    if (!addToPantry) {
+      completeFoodRegisterPanel(panelState, preview.item, false);
+      return;
+    }
+    panelState.registering = true;
+    setFoodRegisterPanelDisabled(panelState, true);
+    setFoodRegisterPanelMessage(
+      panelState,
+      `「${preview.item.canonical}」を常備食品に入れています…`,
+    );
+    showBusy(`「${preview.item.canonical}」を常備食品に入れています…`);
+    try {
+      const pantryResult = await addFoodToPantry(preview.item.canonical);
+      panelState.registering = false;
+      completeFoodRegisterPanel(panelState, preview.item, false, {
+        pantryResult,
+      });
+    } catch (err) {
+      panelState.registering = false;
+      setFoodRegisterPanelDisabled(panelState, false);
+      const message =
+        `「${preview.item.canonical}」を常備食品に入れられませんでした。` +
+        friendlyErrorMessage(err);
+      setFoodRegisterPanelMessage(panelState, message, "error");
+      showStatus(message, "error");
+      if (key === "pantry")
+        setInlineMessage("pantry-msg", message, "error");
+    } finally {
+      panelState.registering = false;
+      hideBusy();
+    }
     return;
   }
   if (
@@ -3489,8 +3603,22 @@ async function submitFoodRegisterPanel(key) {
   try {
     const item = await apiRegisterFoodMasterItem(name, { category, parent });
     renderAliases();
+    let pantryResult = null;
+    let pantryError = null;
+    if (addToPantry) {
+      try {
+        pantryResult = await addFoodToPantry(item.canonical);
+      } catch (err) {
+        // 食品マスタ登録自体は完了しているため、パネルは閉じて
+        // 材料・常備食品の選択確定はそのまま進める。
+        pantryError = err;
+      }
+    }
     panelState.registering = false;
-    completeFoodRegisterPanel(panelState, item, true);
+    completeFoodRegisterPanel(panelState, item, true, {
+      pantryResult,
+      pantryError,
+    });
   } catch (err) {
     panelState.registering = false;
     setFoodRegisterPanelDisabled(panelState, false);
@@ -3515,6 +3643,7 @@ function bindFoodRegisterPanels() {
       panelState.nameInput,
       panelState.categorySelect,
       panelState.parentInput,
+      panelState.pantryCheckbox,
     ].forEach((field) => {
       field.addEventListener("pointerdown", () => {
         panelState.scrollSnapshot = captureIngredientInputScroll(field);
@@ -4001,8 +4130,8 @@ function selectIngredientNameSuggestion(index, deferClose = false) {
       : captureIngredientInputScroll(input);
   if (candidate.type === "register") {
     finishIngredientNameSelection(input, deferClose, { focusInput: false });
+    // 登録パネルの位置までスクロールするため、元の位置へは戻さない。
     openFoodRegisterPanel(input, candidate);
-    scheduleIngredientInputScrollRestore(scrollSnapshot);
     return;
   }
   if (input.id === "filter-ingredient") {
@@ -4305,6 +4434,20 @@ function bindIngredientNameSuggestions() {
     const next = e.relatedTarget;
     if (!next || !next.closest || !next.closest(".ingredient-name-combo"))
       closeIngredientNameSuggestions();
+    const registerPanel =
+      foodRegisterPanelStates[foodRegisterPanelKeyForInput(input)];
+    if (
+      registerPanel &&
+      !registerPanel.panel.hidden &&
+      registerPanel.targetInput === input &&
+      next &&
+      next.closest &&
+      next.closest(".food-register-panel")
+    ) {
+      // 登録パネルへ移る場合は、パネル位置へのスクロールを優先する。
+      cancelIngredientInputScrollRestore();
+      return;
+    }
     scheduleIngredientInputScrollRestore(snapshot);
   });
   // 常備食品のEnter追加より先に候補選択を処理するためcaptureで拾う
@@ -5156,7 +5299,7 @@ function startPhotoPreUpload(photo) {
 
 /* ---------- 常備食品 ---------- */
 // レシピの材料が、常備食品でどれだけ揃うかを計算する
-// （サブ材料での代用も「揃っている」扱い。＋α材料は含めない）
+// （代替材料での代用も「揃っている」扱い。＋α材料は含めない）
 function calcMissing(recipe, pantryItems) {
   const ingredients = recipe.ingredients || [];
   const mains = ingredients.filter((i) => i.kind === "main");
@@ -5758,7 +5901,7 @@ async function sendShopping() {
             : ing.kind === "sub"
               ? subForName
                 ? `${subForName}の代替`
-                : "サブ材料"
+                : "代替材料"
               : "＋α材料") +
           (ing.note ? `／補足：${ing.note}` : ""),
       };
@@ -6879,6 +7022,7 @@ function showAliasDuplicateMessage(result) {
 }
 function resetAliasForm() {
   state.aliasEditingCanonical = "";
+  $("alias-pantry-checkbox").checked = false;
   $("alias-name-input").value = "";
   $("alias-category").value = "";
   $("alias-parent").value = "";
@@ -6891,6 +7035,7 @@ function startEditAlias(canonical) {
   );
   if (!row) return;
   state.aliasEditingCanonical = row.canonical;
+  $("alias-pantry-checkbox").checked = false;
   $("alias-name-input").value = row.canonical;
   // カテゴリはプルダウン。「未分類」は空の値で表す
   $("alias-category").value =
@@ -6967,18 +7112,42 @@ async function submitAliasForm(e) {
     rows.push(result.row);
   }
   const saveBtn = $("alias-save");
+  const pantryCheckbox = $("alias-pantry-checkbox");
+  const addToPantry = !!(pantryCheckbox && pantryCheckbox.checked);
   saveBtn.disabled = true;
+  if (pantryCheckbox) pantryCheckbox.disabled = true;
   try {
     await apiSaveAliases(rows);
+    let message = "保存しました。";
+    let pantryError = null;
+    if (addToPantry) {
+      try {
+        const pantryResult = await addFoodToPantry(result.row.canonical);
+        message = pantryResult.added
+          ? `「${result.row.canonical}」を保存し、常備食品に入れました。`
+          : `「${result.row.canonical}」を保存しました。常備食品には登録済みです。`;
+      } catch (err) {
+        pantryError = err;
+        message =
+          `「${result.row.canonical}」を保存しましたが、` +
+          "常備食品への追加に失敗しました。" +
+          friendlyErrorMessage(err);
+      }
+    }
     if (state.aliasOpenCategories)
       state.aliasOpenCategories.add(aliasCategoryLabel(result.row));
     resetAliasForm();
-    setInlineMessage("alias-msg", "保存しました。");
+    setInlineMessage(
+      "alias-msg",
+      message,
+      pantryError ? "error" : undefined,
+    );
     renderAll();
   } catch (err) {
     setInlineMessage("alias-msg", "保存エラー: " + err.message, "error");
   } finally {
     saveBtn.disabled = false;
+    if (pantryCheckbox) pantryCheckbox.disabled = false;
   }
 }
 async function deleteAlias(canonical) {
