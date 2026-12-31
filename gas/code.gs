@@ -1380,17 +1380,50 @@ function sendToShopping_(payload) {
 
   // 同じレシピの材料が既に送られていないか確認する
   // （新形式: noteに「レシピ：タイトル」、旧形式: レシピ名のメモ自体）
+  // 対象は送り先フォルダ内だけ。データはキャッシュなしで取り直す。
+  // 購入済み（チェック済み／全アイテム購入済み）のメモと、
+  // アイテムが残っていないメモは重複とみなさない
+  // （買い終わった分は再送できる／中身が無いのに送れない状態を避ける）。
   if (!payload.force) {
     var data = shoppingGet_();
     var notePrefix = "レシピ：" + title;
-    var exists = (data.memos || []).some(function (m) {
-      if (String(m.folderId || "") !== String(payload.folderId)) return false;
-      return (
-        String(m.note || "").indexOf(notePrefix) === 0 ||
-        String(m.title || "") === title
-      );
+    var itemsByMemo = {};
+    (data.items || []).forEach(function (item) {
+      var key = String(item.memoId || "");
+      if (!itemsByMemo[key]) itemsByMemo[key] = [];
+      itemsByMemo[key].push(item);
     });
-    if (exists) return { ok: false, duplicate: true, title: title };
+    var matched = (data.memos || []).filter(function (m) {
+      if (String(m.folderId || "") !== String(payload.folderId)) return false;
+      var note = String(m.note || "");
+      // 「レシピ：タコライス」が「レシピ：タコライス丼」に当たらないよう、
+      // 完全一致か「／区分」が続く形だけを同じレシピとみなす。
+      var sameRecipe =
+        note === notePrefix ||
+        note.indexOf(notePrefix + "／") === 0 ||
+        String(m.title || "") === title;
+      if (!sameRecipe) return false;
+      var memoItems = itemsByMemo[String(m.memoId || m.id || "")] || [];
+      if (!memoItems.length) return false;
+      if (m.isChecked || m.checked || m.isBought) return false;
+      if (
+        memoItems.every(function (item) {
+          return Boolean(item.isBought || item.checked || item.isChecked);
+        })
+      )
+        return false;
+      return true;
+    });
+    if (matched.length)
+      return {
+        ok: false,
+        duplicate: true,
+        title: title,
+        // 既にあるカード名（メモ名）を返し、画面で見つけられるようにする
+        existingTitles: matched.map(function (m) {
+          return String(m.title || "");
+        }),
+      };
   }
 
   var memoIds = createShoppingMemoItems_(

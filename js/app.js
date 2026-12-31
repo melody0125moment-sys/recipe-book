@@ -5767,8 +5767,13 @@ async function sendShopping(force) {
   try {
     const res = await gasPost("sendToShopping", payload);
     if (res.duplicate) {
+      const existing = (res.existingTitles || []).filter(Boolean);
       setShoppingResult(
-        `<p class="status-msg">「${esc(payload.folderName)}」へ既に送信済みのため、今回は送っていません。</p>
+        `<p class="status-msg">「${esc(payload.folderName)}」へ既に送信済みのため、今回は送っていません。${
+          existing.length
+            ? `既にあるカード：${esc(existing.join("、"))}`
+            : ""
+        }</p>
         <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>新しく作る</button></div>`,
         "既に送信済みのため、今回は送っていません",
         "error",
