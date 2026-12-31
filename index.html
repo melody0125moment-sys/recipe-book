@@ -133,7 +133,12 @@
           </div>
           <div id="filter-tags" class="chip-row"></div>
         </div>
-        <p id="list-count" class="muted">読み込み中…</p>
+        <div class="list-head">
+          <p id="list-count" class="muted">読み込み中…</p>
+          <button id="btn-random" class="btn btn-primary btn-random" type="button">
+            <i class="fa-solid fa-shuffle" aria-hidden="true"></i>ランダム
+          </button>
+        </div>
         <div id="recipe-grid" class="recipe-grid"><p class="empty list-loading">レシピを読み込んでいます…</p></div>
         <p id="list-empty" class="empty" hidden>
           レシピがありません。
