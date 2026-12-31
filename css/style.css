@@ -1078,6 +1078,8 @@ legend {
   max-width: 100%;
   margin: 0 auto;
   line-height: 0;
+  /* 範囲外を暗くする影が写真の外（シートやボタン）へ広がらないよう切る */
+  overflow: hidden;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1090,13 +1092,13 @@ legend {
   height: auto;
   pointer-events: none;
 }
-/* 範囲外は暗くせず、太い枠線だけで切り抜き範囲を示す */
+/* 枠線は付けず、範囲外を薄く暗くして切り抜き範囲を示す。
+   影は .crop-stage の overflow: hidden で写真の中だけに収まる */
 .crop-box {
   position: absolute;
-  border: 3px solid var(--accent);
-  outline: 2px solid #ffffff;
-  outline-offset: 0;
-  box-shadow: none;
+  border: none;
+  outline: none;
+  box-shadow: 0 0 0 9999px rgba(31, 29, 26, 0.45);
   cursor: move;
   touch-action: none;
 }
