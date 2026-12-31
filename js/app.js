@@ -1161,6 +1161,8 @@ const state = {
   filterTags: new Set(),
   filterIngredients: new Set(), // 材料で絞り込む（食品名。すべて含むAND条件）
   filterWant: false, // 「作りたい」フラグ付きだけ表示
+  lastRandomRecipeId: "", // 直前にランダムで出したレシピ（次は避ける）
+  detailRandom: false, // 詳細をランダムで開いているか（引き直しボタン表示用）
   currentView: "list",
   shoppingFoldersLoadedFor: "", // フォルダ一覧キャッシュの接続先キー
   calCursor: null, // Date（カレンダーの基準日。月表示ではその月、週表示ではその週）
@@ -2434,6 +2436,35 @@ function filteredRecipes() {
   return list;
 }
 
+/* ---------- ランダム ---------- */
+// 絞り込み条件に合うレシピから1件選ぶ。
+// 直前と同じものは避ける（該当が1件だけならそれを返す）。
+function pickRandomRecipe(recipes, excludeId = "", randomFn = Math.random) {
+  const list = recipes || [];
+  if (!list.length) return null;
+  let candidates =
+    list.length > 1 ? list.filter((r) => r.id !== excludeId) : list;
+  if (!candidates.length) candidates = list;
+  const index = Math.min(
+    candidates.length - 1,
+    Math.max(0, Math.floor(randomFn() * candidates.length)),
+  );
+  return candidates[index];
+}
+function openRandomRecipe() {
+  const list = filteredRecipes();
+  if (!list.length) {
+    state.lastRandomRecipeId = "";
+    state.detailRandom = false;
+    closeModal("detail");
+    showStatus("条件に合うレシピがありません", "error");
+    return;
+  }
+  const recipe = pickRandomRecipe(list, state.lastRandomRecipeId);
+  state.lastRandomRecipeId = recipe.id;
+  openDetail(recipe.id, { random: true });
+}
+
 /* ---------- 「作りたい」フラグ ---------- */
 // 処理中のレシピID → 最後に押された希望値。
 // 連打しても、通信が終わった時点で希望値とずれていれば送り直す。
@@ -2570,7 +2601,9 @@ function renderList() {
   $("list-empty").hidden = list.length > 0;
   $("list-count").textContent = `${list.length}件`;
   document.querySelectorAll("[data-recipe-id]").forEach((el) => {
-    el.addEventListener("click", () => openDetail(el.dataset.recipeId));
+    el.addEventListener("click", () =>
+      openDetail(el.dataset.recipeId, { random: false }),
+    );
   });
   bindWantButtons($("recipe-grid"));
 }
@@ -2745,9 +2778,12 @@ function bindSubToggles(root) {
     });
 }
 
-function openDetail(id) {
+function openDetail(id, options = {}) {
   const recipe = recipeById(id);
   if (!recipe) return;
+  // ランダムで開いたときだけ引き直しボタンを出す。
+  // 予定・記録の追加後の描き直し（optionsなし）では状態を保つ。
+  if ("random" in options) state.detailRandom = !!options.random;
   state.detailRecipeId = id;
   const stats = cookedStats(id);
   const ingredients = recipe.ingredients || [];
@@ -2775,6 +2811,7 @@ function openDetail(id) {
     : '<p class="muted">記録なし</p>';
 
   $("detail-body").innerHTML = `
+    ${state.detailRandom ? `<div class="random-reroll"><button class="btn btn-primary btn-random" type="button" id="detail-random"><i class="fa-solid fa-shuffle" aria-hidden="true"></i>もう一回ランダム</button></div>` : ""}
     ${recipe.photoUrl ? `<img class="detail-photo" src="${esc(recipe.photoUrl)}" alt="" decoding="async">` : ""}
     <h2 style="margin-top:.8rem">${esc(recipe.title)}</h2>
     <div class="card-meta">
@@ -2825,6 +2862,9 @@ function openDetail(id) {
   $("detail-modal").hidden = false;
   resetModalScroll("detail");
 
+  const detailRandom = $("detail-random");
+  if (detailRandom)
+    detailRandom.addEventListener("click", openRandomRecipe);
   $("detail-edit").addEventListener("click", () => {
     closeModal("detail");
     openForm(recipe);
@@ -5195,7 +5235,9 @@ function renderPantryResults() {
         : '<p class="empty">ありません。</p>'
     }`;
   box.querySelectorAll("[data-pantry-recipe]").forEach((el) => {
-    el.addEventListener("click", () => openDetail(el.dataset.pantryRecipe));
+    el.addEventListener("click", () =>
+      openDetail(el.dataset.pantryRecipe, { random: false }),
+    );
   });
 }
 
@@ -5504,7 +5546,9 @@ function renderDayPanel() {
   $("day-entries")
     .querySelectorAll("[data-day-detail]")
     .forEach((el) => {
-      el.addEventListener("click", () => openDetail(el.dataset.dayDetail));
+      el.addEventListener("click", () =>
+        openDetail(el.dataset.dayDetail, { random: false }),
+      );
     });
   $("day-entries")
     .querySelectorAll("[data-day-shopping]")
@@ -7110,6 +7154,7 @@ function init() {
   ["filter-type", "filter-time", "filter-sort"].forEach((id) =>
     $(id).addEventListener("change", renderList),
   );
+  $("btn-random").addEventListener("click", openRandomRecipe);
 
   $("pantry-add").addEventListener("click", addPantryItem);
   $("pantry-input").addEventListener("keydown", (e) => {
@@ -7481,6 +7526,7 @@ if (typeof module !== "undefined" && module.exports) {
     foodMasterCandidates,
     recipeMatchesIngredientFilters,
     filterRecipesByIngredients,
+    pickRandomRecipe,
     findFoodMasterItem,
     findKnownFoodMasterItem,
     foodMasterRegisterCandidate,
