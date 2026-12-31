@@ -4797,8 +4797,6 @@ function updatePhotoPreview() {
   }
   const removeBtn = $("f-photo-remove");
   if (removeBtn) removeBtn.hidden = !src;
-  const cropBtn = $("f-photo-crop");
-  if (cropBtn) cropBtn.hidden = !(pendingPhoto && pendingPhoto.sourceDataUrl);
 }
 function photoAttachedMessage(photo) {
   let msg = `写真を付けました（約${formatBytes(photo.bytes)}）。`;
@@ -4810,8 +4808,14 @@ function photoAttachedMessage(photo) {
 
 // ファイル選択・貼り付けのどちらでも、元画像を保持してトリミング画面を開く。
 // 読み込めなかった場合は、前に付けていた写真をそのまま残す。
+// トリミング画面でキャンセルした場合は、選択前の状態（前の写真・写真URL）に戻す。
 async function acceptPhotoFile(file) {
   if (!file) return false;
+  const previousState = {
+    pendingPhoto,
+    photoUrl: $("f-photo").value,
+    photoMsg: ($("f-photo-msg") || {}).textContent || "",
+  };
   setPhotoMsg("読み込み中…");
   try {
     const source = await resizeImageFile(file);
@@ -4832,7 +4836,7 @@ async function acceptPhotoFile(file) {
     $("f-photo").value = "";
     updatePhotoPreview();
     setPhotoMsg(photoAttachedMessage(photo));
-    openPhotoCrop();
+    openPhotoCrop(previousState);
     return true;
   } catch (err) {
     updatePhotoPreview();
@@ -4842,7 +4846,7 @@ async function acceptPhotoFile(file) {
 }
 
 /* ---------- 写真トリミング画面 ---------- */
-let cropState = null; // { photo, rect, ratio, drag }
+let cropState = null; // { photo, rect, ratio, drag, previousState }
 function renderCropBox() {
   if (!cropState) return;
   const box = $("crop-box");
@@ -4860,12 +4864,13 @@ function renderCropRatioButtons() {
     btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
 }
-function openPhotoCrop() {
+function openPhotoCrop(previousState) {
   if (!pendingPhoto || !pendingPhoto.sourceDataUrl) return;
   const photo = pendingPhoto;
   const ratio = CROP_RATIO_4_3;
   cropState = {
     photo,
+    previousState: previousState || null,
     ratio,
     rect: photo.cropRect
       ? cropRectForRatio(
@@ -4888,12 +4893,25 @@ function closePhotoCrop() {
   cropState = null;
   updateBackToTopVisibility();
 }
-// トリミング確定・そのまま使う・キャンセルのどれでも、
+// 「完了」で切り抜き範囲を適用して閉じたら、
 // 仕上がった写真の先行アップロードを始める（保存時の待ちを減らす）。
 function finishPhotoCrop() {
   const photo = cropState && cropState.photo;
   closePhotoCrop();
   if (photo && pendingPhoto === photo) startPhotoPreUpload(photo);
+}
+// 「キャンセル」（Escキーも同じ）では写真の選択自体を取り消し、
+// 選択前の状態に戻す。前に写真・写真URLがあった場合はそれを復元する。
+function cancelPhotoCrop() {
+  const previousState = cropState && cropState.previousState;
+  closePhotoCrop();
+  if (!previousState) return;
+  pendingPhoto = previousState.pendingPhoto;
+  $("f-photo").value = previousState.photoUrl;
+  const fileInput = $("f-photo-file");
+  if (fileInput) fileInput.value = "";
+  updatePhotoPreview();
+  setPhotoMsg(previousState.photoMsg);
 }
 function cropPointFromEvent(e) {
   const stage = $("crop-stage");
@@ -4965,12 +4983,13 @@ function bindPhotoCrop() {
       renderCropBox();
     });
   });
-  $("crop-apply").addEventListener("click", async () => {
+  // 「完了」で切り抜き範囲を適用して閉じる。
+  $("crop-complete").addEventListener("click", async () => {
     if (!cropState) return;
     const { photo, rect } = cropState;
     try {
       await renderFinalPhoto(photo, rect);
-      // 切り抜き直したら別の写真としてアップロードし直す
+      // 切り抜いた写真としてアップロードする
       photo.uploadId = uid();
       photo.uploadedUrl = "";
       photo.uploadPromise = null;
@@ -4984,27 +5003,7 @@ function bindPhotoCrop() {
     }
     finishPhotoCrop();
   });
-  $("crop-use-original").addEventListener("click", async () => {
-    if (!cropState) return;
-    const { photo } = cropState;
-    if (photo.cropRect) {
-      try {
-        await renderFinalPhoto(photo, null);
-        photo.uploadId = uid();
-        photo.uploadedUrl = "";
-        photo.uploadPromise = null;
-        photo.uploadError = null;
-        if (pendingPhoto === photo) {
-          updatePhotoPreview();
-          setPhotoMsg(photoAttachedMessage(photo));
-        }
-      } catch (_) {
-        /* そのままの写真を残す */
-      }
-    }
-    finishPhotoCrop();
-  });
-  $("crop-cancel").addEventListener("click", finishPhotoCrop);
+  $("crop-cancel").addEventListener("click", cancelPhotoCrop);
 }
 
 // 貼り付けイベントのデータから画像ファイルを取り出す。画像が無ければ null
@@ -5797,7 +5796,7 @@ function bindModalEscape() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (!$("photo-crop-modal").hidden) {
-      finishPhotoCrop();
+      cancelPhotoCrop();
       return;
     }
     if (!$("form-modal").hidden || !$("shopping-modal").hidden) return;
@@ -7174,7 +7173,6 @@ function init() {
     await acceptPhotoFile(file);
   });
   $("f-photo-paste").addEventListener("click", pastePhotoFromClipboard);
-  $("f-photo-crop").addEventListener("click", openPhotoCrop);
   bindPhotoCrop();
   // フォームを開いている間の貼り付け（Ctrl+V／長押し貼り付け）で、
   // 画像が含まれていれば写真として取り込む。テキストだけの貼り付けは邪魔しない。

@@ -536,10 +536,6 @@
               <button id="f-photo-paste" class="btn" type="button">
                 <i class="fa-solid fa-paste" aria-hidden="true"></i>貼り付け
               </button>
-              <button id="f-photo-crop" class="btn" type="button" hidden>
-                <i class="fa-solid fa-crop-simple" aria-hidden="true"></i
-                >切り抜く
-              </button>
               <button
                 id="f-photo-remove"
                 class="btn btn-ghost"
@@ -727,7 +723,7 @@
       </div>
     </div>
 
-    <!-- 写真トリミング（選ぶ／貼り付けた直後と「切り抜く」ボタンから開く） -->
+    <!-- 写真トリミング（写真を選ぶ／貼り付けた直後にだけ開く） -->
     <div id="photo-crop-modal" class="modal photo-crop-modal" hidden>
       <div class="modal-backdrop"></div>
       <div class="modal-sheet-wrap">
@@ -781,12 +777,8 @@
             枠をドラッグで移動、四隅で大きさを変更できます。
           </p>
           <div class="btn-row photo-crop-actions">
-            <button id="crop-apply" class="btn btn-primary" type="button">
-              <i class="fa-solid fa-crop-simple" aria-hidden="true"></i
-              >切り抜く
-            </button>
-            <button id="crop-use-original" class="btn" type="button">
-              そのまま使う
+            <button id="crop-complete" class="btn btn-primary" type="button">
+              <i class="fa-solid fa-check" aria-hidden="true"></i>完了
             </button>
             <button id="crop-cancel" class="btn" type="button">
               <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
