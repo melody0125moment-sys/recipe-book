@@ -3525,7 +3525,7 @@ function bindFoodRegisterPanels() {
       panelState.categoryTouched = true;
       panelState.parentActiveIndex = -1;
       // カテゴリを選んだだけでは所属欄へ移らず、候補も出さない。
-      // 所属欄をタップ／フォーカスしたときに初めて候補を表示する。
+      // 所属欄にカーソルを当てる／タップ／フォーカスしたときに初めて候補を表示する。
       closeFoodRegisterParentSuggestions(panelState);
       scheduleIngredientInputScrollRestore(snapshot);
     });
@@ -3541,6 +3541,20 @@ function bindFoodRegisterPanels() {
     panelState.parentInput.addEventListener("click", () =>
       renderFoodRegisterParentSuggestions(panelState),
     );
+    // カーソルを当てただけでも候補を出す（カテゴリ選択直後には出さない）。
+    // フォーカスしていない状態で候補ごと離れたら閉じる。
+    panelState.parentInput.addEventListener("mouseenter", () =>
+      renderFoodRegisterParentSuggestions(panelState),
+    );
+    const parentCombo = panelState.parentInput.closest(
+      ".food-register-parent-combo",
+    );
+    if (parentCombo) {
+      parentCombo.addEventListener("mouseleave", () => {
+        if (document.activeElement !== panelState.parentInput)
+          closeFoodRegisterParentSuggestions(panelState);
+      });
+    }
     panelState.parentInput.addEventListener("input", () => {
       panelState.parentActiveIndex = -1;
       renderFoodRegisterParentSuggestions(panelState, true);
@@ -4415,12 +4429,11 @@ function openForm(recipe) {
   mains.forEach((m, idx) => {
     mainIndexById[m.id] = idx;
   });
-  if (mains.length) mains.forEach((m) => addIngredientRow("main", m));
-  else {
-    addIngredientRow("main");
-    addIngredientRow("main");
-    addIngredientRow("main");
-  }
+  // 材料欄は最初から10枠表示する。編集時は既存材料＋空枠で
+  // 合計10枠以上にし、既存が10件超ならその分だけ表示する。
+  // 空枠は保存時に無視される（collectFormRecipe / 検証とも空行を通す）。
+  mains.forEach((m) => addIngredientRow("main", m));
+  for (let i = mains.length; i < 10; i++) addIngredientRow("main");
   ingredients
     .filter((i) => i.kind === "sub")
     .forEach((s) => addIngredientRow("sub", s, mainIndexById[s.subForId]));
@@ -6629,6 +6642,15 @@ function bindAliasParentInput() {
   }
   input.addEventListener("focus", () => renderAliasParentSuggestions());
   input.addEventListener("click", () => renderAliasParentSuggestions());
+  // カーソルを当てただけでも候補を出す（カテゴリ選択直後には出さない）。
+  // フォーカスしていない状態で候補ごと離れたら閉じる。
+  input.addEventListener("mouseenter", () => renderAliasParentSuggestions());
+  const combo = input.closest(".alias-parent-combo");
+  if (combo) {
+    combo.addEventListener("mouseleave", () => {
+      if (document.activeElement !== input) closeAliasParentSuggestions();
+    });
+  }
   input.addEventListener("input", () => {
     state.aliasParentActiveIndex = -1;
     renderAliasParentSuggestions(true);
@@ -7090,7 +7112,7 @@ function init() {
   $("alias-category").addEventListener("change", () => {
     state.aliasParentActiveIndex = -1;
     // カテゴリを選んだだけでは所属欄へ移らず、候補も出さない。
-    // 所属欄をタップ／フォーカスしたときに初めて候補を表示する。
+    // 所属欄にカーソルを当てる／タップ／フォーカスしたときに初めて候補を表示する。
     closeAliasParentSuggestions();
   });
   $("alias-name-input").addEventListener("keydown", (e) => {
