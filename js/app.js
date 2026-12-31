@@ -5637,7 +5637,7 @@ async function openShopping(recipeId) {
     </div>
   `;
   bindCloseButtons(body);
-  $("shopping-send").addEventListener("click", () => sendShopping(false));
+  $("shopping-send").addEventListener("click", () => sendShopping());
   const folderSelect = $("shopping-folder");
   if (folderSelect) {
     folderSelect.addEventListener("change", () => {
@@ -5663,7 +5663,7 @@ function setShoppingResult(html, statusMsg, type) {
   if (statusMsg) showStatus(statusMsg, type || "success");
 }
 
-async function sendShopping(force) {
+async function sendShopping() {
   const recipe = recipeById(state.shoppingRecipeId);
   if (!recipe) return;
   try {
@@ -5729,7 +5729,6 @@ async function sendShopping(force) {
         : "",
     title: $("shopping-title").value.trim() || recipe.title,
     items,
-    force: !!force,
   };
   if (!items.length) {
     setShoppingResult('<p class="muted">材料を選んでください。</p>');
@@ -5766,21 +5765,6 @@ async function sendShopping(force) {
   showBusy("送信中…");
   try {
     const res = await gasPost("sendToShopping", payload);
-    if (res.duplicate) {
-      const existing = (res.existingTitles || []).filter(Boolean);
-      setShoppingResult(
-        `<p class="status-msg">「${esc(payload.folderName)}」へ既に送信済みのため、今回は送っていません。${
-          existing.length
-            ? `既にあるカード：${esc(existing.join("、"))}`
-            : ""
-        }</p>
-        <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>新しく作る</button></div>`,
-        "既に送信済みのため、今回は送っていません",
-        "error",
-      );
-      $("shopping-force").addEventListener("click", () => sendShopping(true));
-      return;
-    }
     if (res.preview) {
       setShoppingResult(
         '<p class="status-msg">開発環境のため未送信です。「テスト」フォルダを選んでください。</p>',
@@ -6267,8 +6251,6 @@ async function sendPantryLowWithFeedback(name, options) {
           ? `プレビュー（未送信）: 開発では「テスト」フォルダのみ送信可。`
           : `プレビュー（未送信）: 「${settings.pantryFolderName || res.folderName || "(未選択)"}」へ「${name}」を入れます。`,
       );
-    } else if (res.alreadyExists) {
-      setPantryLowMsg(`「${name}」は補充リストにあります。`);
     } else {
       setPantryLowMsg(`「${name}」を補充リストに入れました。`);
     }
@@ -6307,9 +6289,7 @@ async function sendPantryLowItemsWithFeedback(items) {
   if (sent.length > 1) {
     const names = sent.map((r) => `「${r.item.name}」`).join("・");
     setPantryLowMsg(
-      sent.every((r) => r.res.alreadyExists)
-        ? `${names}は補充リストにあります。`
-        : `${names}を補充リストに入れました。`,
+      `${names}を補充リストに入れました。`,
     );
   }
   renderPantry();

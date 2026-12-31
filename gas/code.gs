@@ -1378,54 +1378,6 @@ function sendToShopping_(payload) {
   // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）
   assertShoppingSendAllowed_(payload.folderName);
 
-  // 同じレシピの材料が既に送られていないか確認する
-  // （新形式: noteに「レシピ：タイトル」、旧形式: レシピ名のメモ自体）
-  // 対象は送り先フォルダ内だけ。データはキャッシュなしで取り直す。
-  // 購入済み（チェック済み／全アイテム購入済み）のメモと、
-  // アイテムが残っていないメモは重複とみなさない
-  // （買い終わった分は再送できる／中身が無いのに送れない状態を避ける）。
-  if (!payload.force) {
-    var data = shoppingGet_();
-    var notePrefix = "レシピ：" + title;
-    var itemsByMemo = {};
-    (data.items || []).forEach(function (item) {
-      var key = String(item.memoId || "");
-      if (!itemsByMemo[key]) itemsByMemo[key] = [];
-      itemsByMemo[key].push(item);
-    });
-    var matched = (data.memos || []).filter(function (m) {
-      if (String(m.folderId || "") !== String(payload.folderId)) return false;
-      var note = String(m.note || "");
-      // 「レシピ：タコライス」が「レシピ：タコライス丼」に当たらないよう、
-      // 完全一致か「／区分」が続く形だけを同じレシピとみなす。
-      var sameRecipe =
-        note === notePrefix ||
-        note.indexOf(notePrefix + "／") === 0 ||
-        String(m.title || "") === title;
-      if (!sameRecipe) return false;
-      var memoItems = itemsByMemo[String(m.memoId || m.id || "")] || [];
-      if (!memoItems.length) return false;
-      if (m.isChecked || m.checked || m.isBought) return false;
-      if (
-        memoItems.every(function (item) {
-          return Boolean(item.isBought || item.checked || item.isChecked);
-        })
-      )
-        return false;
-      return true;
-    });
-    if (matched.length)
-      return {
-        ok: false,
-        duplicate: true,
-        title: title,
-        // 既にあるカード名（メモ名）を返し、画面で見つけられるようにする
-        existingTitles: matched.map(function (m) {
-          return String(m.title || "");
-        }),
-      };
-  }
-
   var memoIds = createShoppingMemoItems_(
     payload.folderId,
     items.map(function (item) {
@@ -1444,7 +1396,7 @@ function sendToShopping_(payload) {
 
 /* ---------- 常備食品「なくなりそう」の補充送信 ---------- */
 // 補充先フォルダへ、表示名そのままのメモ＋アイテムを1件作る（重要度：高）。
-// 同じ材料が既に送られていれば重複追加しない。
+// 重複判定はしない（毎回そのまま送る）。
 // 「十分」に戻したときにメモ側のアイテムを消す処理は無い（買い物メモ側でチェックする運用）。
 function sendPantryLow_(payload) {
   var name = String(payload.name || "").trim();
@@ -1461,51 +1413,6 @@ function sendPantryLow_(payload) {
   // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）。
   // 判定は payload の folderName で行う（設定値へのフォールバックでは判定しない）。
   assertShoppingSendAllowed_(payload.folderName);
-
-  var data = shoppingGet_(true);
-  var memos = data.memos || [];
-  // 材料名のメモ（noteが「常備食品の補充」。改名前の「常備材料の補充」も重複とみなす）
-  var exists = memos.some(function (m) {
-    var memoNote = String(m.note || "");
-    return (
-      String(m.folderId || "") === folderId &&
-      String(m.title || "") === name &&
-      (memoNote.indexOf(note) === 0 ||
-        memoNote.indexOf("常備材料の補充") === 0)
-    );
-  });
-  // 旧形式: 「常備材料」メモの中に同じアイテムがある場合も重複とみなす
-  if (!exists) {
-    var legacyMemoIds = memos
-      .filter(function (m) {
-        var title = String(m.title || "");
-        return (
-          String(m.folderId || "") === folderId &&
-          (title === "常備材料" || title === "常備食品")
-        );
-      })
-      .map(function (m) {
-        return String(m.memoId || m.id || "");
-      });
-    exists = (data.items || []).some(function (item) {
-      var itemName = String(item.itemName || item.name || "").trim();
-      return (
-        legacyMemoIds.indexOf(String(item.memoId || "")) >= 0 &&
-        itemName === name
-      );
-    });
-  }
-  if (exists) {
-    return {
-      ok: true,
-      alreadyExists: true,
-      title: name,
-      folderId: folderId,
-      folderName: folderName,
-      itemName: name,
-      priority: "高",
-    };
-  }
 
   var memoId = createShoppingMemoItem_(folderId, name, note, "高", note);
   return {
