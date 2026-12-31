@@ -1398,7 +1398,7 @@ legend {
   font-size: 0.92em;
   color: #3f5a33;
 }
-/* 代替（サブ材料）があるメイン材料の「代替可」ボタンと展開表示 */
+/* 代替材料があるメイン材料の「代替可」ボタンと展開表示 */
 .ingredient-list li.ingredient-item {
   display: block;
 }
@@ -1712,6 +1712,7 @@ pre.preview {
 /* 材料・常備食品から開く食品マスタ登録パネル。
    材料では材料欄の一番上、常備食品では追加入力のすぐ下に置く。 */
 .food-register-panel {
+  scroll-margin-top: 1rem;
   margin: 0.7rem 0 0.9rem;
   padding: 0.8rem;
   border: 1px solid #e3c9a8;
@@ -1757,6 +1758,21 @@ pre.preview {
 }
 .food-register-parent-combo input {
   margin-top: 0;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.65rem 0 0;
+  cursor: pointer;
+}
+.check-row input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
 }
 .food-register-msg {
   margin: 0.55rem 0 0;

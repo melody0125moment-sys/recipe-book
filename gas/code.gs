@@ -1231,7 +1231,7 @@ function shoppingItemName_(item) {
 function shoppingKindText_(item) {
   if (item.memo) return String(item.memo);
   if (item.kind === "sub")
-    return item.subForName ? item.subForName + "の代替" : "サブ材料";
+    return item.subForName ? item.subForName + "の代替" : "代替材料";
   if (item.kind === "plus") return "＋α材料";
   if (item.kind === "main") return "必須材料";
   return "";

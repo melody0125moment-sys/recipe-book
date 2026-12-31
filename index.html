@@ -232,6 +232,14 @@
                 </div>
               </div>
             </div>
+            <label class="check-row food-register-pantry">
+              <input
+                id="pantry-food-register-pantry"
+                class="food-register-pantry-checkbox"
+                type="checkbox"
+              />
+              <span>常備食品に入れる</span>
+            </label>
             <p class="food-register-msg muted" aria-live="polite"></p>
             <div class="btn-row food-register-actions">
               <button
@@ -350,6 +358,10 @@
                 autocomplete="off"
                 aria-label="食品名"
               />
+            </label>
+            <label class="check-row alias-pantry">
+              <input id="alias-pantry-checkbox" type="checkbox" />
+              <span>常備食品に入れる</span>
             </label>
             <div class="btn-row alias-form-actions">
               <button id="alias-save" class="btn btn-primary" type="submit">
@@ -636,6 +648,14 @@
                   </div>
                 </div>
               </div>
+              <label class="check-row food-register-pantry">
+                <input
+                  id="ingredient-food-register-pantry"
+                  class="food-register-pantry-checkbox"
+                  type="checkbox"
+                />
+                <span>常備食品に入れる</span>
+              </label>
               <p class="food-register-msg muted" aria-live="polite"></p>
               <div class="btn-row food-register-actions">
                 <button
@@ -655,10 +675,10 @@
             </button>
           </fieldset>
           <fieldset class="field">
-            <legend>サブ材料</legend>
+            <legend>代替材料</legend>
             <div id="f-sub-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="sub">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>サブ材料を追加
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>代替材料を追加
             </button>
           </fieldset>
           <fieldset class="field">
