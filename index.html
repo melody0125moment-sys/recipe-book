@@ -15,6 +15,7 @@
     <meta name="apple-mobile-web-app-title" content="Recipe Book" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="icon-180.png" />
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
@@ -45,7 +46,7 @@
           <i class="fa-solid fa-jar" aria-hidden="true"></i>常備食品
         </button>
         <button class="tab" data-view="aliases" type="button">
-          <i class="fa-solid fa-code-branch" aria-hidden="true"></i>食品マスタ
+          <i class="fa-solid fa-carrot" aria-hidden="true"></i>食品マスタ
         </button>
         <button class="tab" data-view="settings" type="button">
           <i class="fa-solid fa-gear" aria-hidden="true"></i>設定
@@ -105,10 +106,35 @@
               <option value="time">時間が短い順</option>
             </select>
           </div>
+          <div class="filter-ingredients">
+            <label class="filter-ingredients-label" for="filter-ingredient">
+              <i class="fa-solid fa-carrot" aria-hidden="true"></i>材料
+            </label>
+            <div class="ingredient-name-combo filter-ingredient-combo">
+              <input
+                id="filter-ingredient"
+                class="ingredient-name-input"
+                type="text"
+                placeholder="材料を選ぶ"
+                aria-label="材料で絞り込む"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+              />
+              <div
+                class="ingredient-name-suggestions"
+                role="listbox"
+                aria-label="食品マスタの候補"
+                hidden
+              ></div>
+            </div>
+            <div id="filter-ingredient-chips" class="chip-row filter-ingredient-chips"></div>
+          </div>
           <div id="filter-tags" class="chip-row"></div>
         </div>
-        <p id="list-count" class="muted"></p>
-        <div id="recipe-grid" class="recipe-grid"></div>
+        <p id="list-count" class="muted">読み込み中…</p>
+        <div id="recipe-grid" class="recipe-grid"><p class="empty list-loading">レシピを読み込んでいます…</p></div>
         <p id="list-empty" class="empty" hidden>
           レシピがありません。
         </p>
@@ -146,6 +172,73 @@
             <button id="pantry-add" class="btn btn-primary" type="button">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
             </button>
+          </div>
+          <div
+            id="pantry-food-register"
+            class="food-register-panel"
+            hidden
+          >
+            <div class="food-register-head">
+              <strong class="food-register-title" tabindex="-1">
+                食品マスタに登録
+              </strong>
+              <span
+                id="pantry-food-register-target"
+                class="food-register-target"
+              ></span>
+            </div>
+            <div class="food-register-fields">
+              <label class="field food-register-name-field">
+                <span>食品名</span>
+                <input
+                  id="pantry-food-register-name"
+                  class="food-register-name"
+                  type="text"
+                  autocomplete="off"
+                />
+              </label>
+              <label class="field">
+                <span>カテゴリ</span>
+                <select
+                  id="pantry-food-register-category"
+                  class="food-register-category"
+                ></select>
+              </label>
+              <div class="field">
+                <label for="pantry-food-register-parent">所属</label>
+                <div class="alias-parent-combo food-register-parent-combo">
+                  <input
+                    id="pantry-food-register-parent"
+                    class="food-register-parent"
+                    type="text"
+                    autocomplete="off"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="pantry-food-register-parent-suggestions"
+                  />
+                  <div
+                    id="pantry-food-register-parent-suggestions"
+                    class="alias-parent-suggestions food-register-parent-suggestions"
+                    role="listbox"
+                    aria-label="所属の候補"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+            </div>
+            <p class="food-register-msg muted" aria-live="polite"></p>
+            <div class="btn-row food-register-actions">
+              <button
+                class="btn btn-primary food-register-submit"
+                type="button"
+              >
+                <i class="fa-solid fa-plus" aria-hidden="true"></i>登録
+              </button>
+              <button class="btn food-register-cancel" type="button">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
+              </button>
+            </div>
           </div>
           <div id="pantry-list" class="chip-row"></div>
           <p id="pantry-msg" class="muted"></p>
@@ -482,8 +575,75 @@
           <fieldset class="field">
             <legend id="f-main-legend">材料（2人前）</legend>
             <p class="muted ingredient-master-help">
-              材料名は食品マスタから選択。無いものは先に食品マスタで登録してください。
+              材料名は食品マスタから選択。無いものは候補の一番下から、カテゴリ・所属を選んで登録できます。
             </p>
+            <div
+              id="ingredient-food-register"
+              class="food-register-panel"
+              hidden
+            >
+              <div class="food-register-head">
+                <strong class="food-register-title" tabindex="-1">
+                  食品マスタに登録
+                </strong>
+                <span
+                  id="ingredient-food-register-target"
+                  class="food-register-target"
+                ></span>
+              </div>
+              <div class="food-register-fields">
+                <label class="field food-register-name-field">
+                  <span>食品名</span>
+                  <input
+                    id="ingredient-food-register-name"
+                    class="food-register-name"
+                    type="text"
+                    autocomplete="off"
+                  />
+                </label>
+                <label class="field">
+                  <span>カテゴリ</span>
+                  <select
+                    id="ingredient-food-register-category"
+                    class="food-register-category"
+                  ></select>
+                </label>
+                <div class="field">
+                  <label for="ingredient-food-register-parent">所属</label>
+                  <div class="alias-parent-combo food-register-parent-combo">
+                    <input
+                      id="ingredient-food-register-parent"
+                      class="food-register-parent"
+                      type="text"
+                      autocomplete="off"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded="false"
+                      aria-controls="ingredient-food-register-parent-suggestions"
+                    />
+                    <div
+                      id="ingredient-food-register-parent-suggestions"
+                      class="alias-parent-suggestions food-register-parent-suggestions"
+                      role="listbox"
+                      aria-label="所属の候補"
+                      hidden
+                    ></div>
+                  </div>
+                </div>
+              </div>
+              <p class="food-register-msg muted" aria-live="polite"></p>
+              <div class="btn-row food-register-actions">
+                <button
+                  class="btn btn-primary food-register-submit"
+                  type="button"
+                >
+                  <i class="fa-solid fa-plus" aria-hidden="true"></i>登録
+                </button>
+                <button class="btn food-register-cancel" type="button">
+                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
+                </button>
+              </div>
+            </div>
             <div id="f-main-rows"></div>
             <button class="btn btn-small" type="button" data-add-row="main">
               <i class="fa-solid fa-plus" aria-hidden="true"></i>材料を追加
@@ -560,6 +720,71 @@
       >
         <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
       </button>
+      </div>
+    </div>
+
+    <!-- 写真トリミング（写真を選ぶ／貼り付けた直後にだけ開く） -->
+    <div id="photo-crop-modal" class="modal photo-crop-modal" hidden>
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet-wrap">
+        <div
+          class="modal-sheet photo-crop-sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label="写真を切り抜く"
+        >
+          <h2>写真を切り抜く</h2>
+          <div class="chip-row photo-crop-ratios" role="group" aria-label="比率">
+            <button
+              class="chip is-on"
+              type="button"
+              data-crop-ratio="4:3"
+              aria-pressed="true"
+            >
+              4:3
+            </button>
+            <button
+              class="chip"
+              type="button"
+              data-crop-ratio="free"
+              aria-pressed="false"
+            >
+              自由
+            </button>
+          </div>
+          <div id="crop-stage" class="crop-stage">
+            <img id="crop-image" class="crop-image" alt="" draggable="false" />
+            <div id="crop-box" class="crop-box">
+              <span
+                class="crop-handle crop-handle-nw"
+                data-crop-handle="nw"
+              ></span>
+              <span
+                class="crop-handle crop-handle-ne"
+                data-crop-handle="ne"
+              ></span>
+              <span
+                class="crop-handle crop-handle-sw"
+                data-crop-handle="sw"
+              ></span>
+              <span
+                class="crop-handle crop-handle-se"
+                data-crop-handle="se"
+              ></span>
+            </div>
+          </div>
+          <p class="muted photo-crop-help">
+            枠をドラッグで移動、四隅で大きさを変更できます。
+          </p>
+          <div class="btn-row photo-crop-actions">
+            <button id="crop-complete" class="btn btn-primary" type="button">
+              <i class="fa-solid fa-check" aria-hidden="true"></i>完了
+            </button>
+            <button id="crop-cancel" class="btn" type="button">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -98,6 +98,7 @@ function setupSheets() {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
   });
+  bumpListCacheVersion_();
   return "セットアップ完了";
 }
 
@@ -177,6 +178,7 @@ function setupSampleData() {
       pantrySheet.appendRow([name, today, name, ""]);
     });
   }
+  bumpListCacheVersion_();
   return "サンプル投入完了";
 }
 
@@ -208,6 +210,10 @@ function doPost(e) {
             30000,
           ),
         );
+      case "saveRecipeWithPhoto":
+        // 写真アップロード（Drive、ロック外）とレシピ保存（ロック内）を
+        // 1回の実行で行い、フロントとの往復を1回にする。
+        return json_(saveRecipeWithPhoto_(payload));
       case "setWantToMake":
         return json_(
           withLock_(
@@ -290,15 +296,18 @@ function withLock_(fn, waitMs) {
   var lock = LockService.getScriptLock();
   try {
     // シート書き込みだけをロックする。外部通信はロック外で行う前提。
-    // 常備食品のような軽い書き込みは長く待たせず、フロント側で再送する。
-    lock.waitLock(waitMs || 120000);
+    // 長く待たせると並行したレシピ保存が待ち切れず再試行になるため、
+    // どの書き込みも30秒程度で区切り、フロント側で再送する。
+    lock.waitLock(waitMs || 30000);
   } catch (err) {
     throw new Error(
       "他の保存が終わるまで少し待って、もう一度保存してください",
     );
   }
   try {
-    return fn();
+    var result = fn();
+    bumpListCacheVersion_();
+    return result;
   } finally {
     lock.releaseLock();
   }
@@ -308,18 +317,34 @@ function prop_(key) {
 }
 
 /* ---------- シート読み書き ---------- */
+var spreadsheetCache_ = null;
+var sheetCache_ = {};
+function spreadsheet_() {
+  if (!spreadsheetCache_)
+    spreadsheetCache_ = SpreadsheetApp.getActiveSpreadsheet();
+  return spreadsheetCache_;
+}
 function sheet_(name) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (sheetCache_[name]) return sheetCache_[name];
+  var ss = spreadsheet_();
   var sheet = ss.getSheetByName(name);
   if (!sheet) {
     setupSheets();
     sheet = ss.getSheetByName(name);
   }
+  sheetCache_[name] = sheet;
   return sheet;
 }
 function readRows_(name) {
   var sheet = sheet_(name);
-  var values = sheet.getDataRange().getValues();
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  // 定義済みの列だけ読む。シート右側にメモ等があっても全列は読まない。
+  var columnCount = Math.min(
+    sheet.getLastColumn(),
+    (SHEETS[name] || []).length || sheet.getLastColumn(),
+  );
+  var values = sheet.getRange(1, 1, lastRow, columnCount).getValues();
   if (values.length < 2) return [];
   var headers = values[0].map(String);
   return values
@@ -387,7 +412,44 @@ function deleteRowsWhere_(name, columnIndex, value) {
 }
 
 /* ---------- レシピ ---------- */
+// 初回表示の全データ取得はGASの往復自体が数秒かかることがあるため、
+// 短時間だけCacheServiceに置く。シート書き込み（withLock_）のたびに
+// 保存のたびにキャッシュを消すので、アプリからの保存直後は古い内容を返さない。
+// シートを手で直接編集した場合は最大45秒だけ反映が遅れることがある。
+function bumpListCacheVersion_() {
+  // スクリプトプロパティの読み書きは保存のたびに走るため、
+  // キャッシュのキー自体を消すだけにする（プロパティ往復を無くす）。
+  try {
+    CacheService.getScriptCache().remove(listCacheKey_());
+  } catch (err) {
+    // キャッシュ無効化に失敗しても保存自体は成功として扱う
+  }
+}
+function listCacheKey_() {
+  return "recipe-book-list:" + spreadsheet_().getId();
+}
 function listAll_() {
+  var cache = null;
+  var cacheKey = "";
+  try {
+    cache = CacheService.getScriptCache();
+    cacheKey = listCacheKey_();
+    var cached = cache.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (err) {
+    cache = null;
+  }
+  var result = listAllUncached_();
+  try {
+    var text = JSON.stringify(result);
+    // CacheServiceの1件上限（約100KB）を超える場合は入れない
+    if (cache && text.length < 90000) cache.put(cacheKey, text, 45);
+  } catch (err) {
+    // キャッシュできなくても通常応答する
+  }
+  return result;
+}
+function listAllUncached_() {
   var ingredients = readRows_("ingredients");
   var byRecipe = {};
   ingredients
@@ -496,10 +558,8 @@ function saveRecipe_(payload) {
     Number(r.servings) > 0 ? Number(r.servings) : 2,
     parseFlag_(r.wantToMake) ? true : "",
   ]);
-  deleteRowsWhere_("ingredients", 1, id); // recipeId列
   // 既存シートに note 列が無ければ見出し末尾へ足す
   var sheet = ensureHeaders_("ingredients");
-  // 材料はappendRowを繰り返さず、まとめて1回で書き込む（高速化）
   var ingredientRows = (r.ingredients || []).map(function (ing, idx) {
     return [
       ing.id || Utilities.getUuid(),
@@ -512,16 +572,7 @@ function saveRecipe_(payload) {
       ing.note || "",
     ];
   });
-  if (ingredientRows.length) {
-    sheet
-      .getRange(
-        sheet.getLastRow() + 1,
-        1,
-        ingredientRows.length,
-        SHEETS.ingredients.length,
-      )
-      .setValues(ingredientRows);
-  }
+  replaceIngredientRows_(sheet, id, ingredientRows);
   // フロントは保存後に全件再取得しないため、確定した日付を応答に含める
   return {
     ok: true,
@@ -529,6 +580,63 @@ function saveRecipe_(payload) {
     createdAt: r.createdAt || today,
     updatedAt: today,
   };
+}
+
+// 材料行を置き換える。従来は既存行を deleteRows で消して末尾へ
+// 追記していたが、行削除はシート全体の行ずらしが走って遅い。
+// 既存行が連続していればその場で上書きし、増えた分だけ末尾へ足し、
+// 減った分だけ余りを消す。連続していない場合だけ従来方式に落とす。
+function replaceIngredientRows_(sheet, recipeId, rows) {
+  var lastRow = sheet.getLastRow();
+  var values =
+    lastRow > 1 ? sheet.getRange(2, 2, lastRow - 1, 1).getValues() : [];
+  var existing = [];
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0]) === String(recipeId)) existing.push(i + 2);
+  }
+  var contiguous =
+    existing.length === 0 ||
+    existing[existing.length - 1] - existing[0] === existing.length - 1;
+  if (!contiguous) {
+    deleteRowsWhere_("ingredients", 1, recipeId);
+    if (rows.length) {
+      sheet
+        .getRange(sheet.getLastRow() + 1, 1, rows.length, SHEETS.ingredients.length)
+        .setValues(rows);
+    }
+    return;
+  }
+  if (existing.length && rows.length) {
+    var overwrite = Math.min(existing.length, rows.length);
+    sheet
+      .getRange(existing[0], 1, overwrite, SHEETS.ingredients.length)
+      .setValues(rows.slice(0, overwrite));
+  }
+  if (rows.length > existing.length) {
+    var extra = rows.slice(existing.length);
+    sheet
+      .getRange(sheet.getLastRow() + 1, 1, extra.length, SHEETS.ingredients.length)
+      .setValues(extra);
+  } else if (existing.length > rows.length) {
+    // 余った既存行だけ消す（全部消す場合もここで消える）
+    var surplusStart = existing[0] + rows.length;
+    sheet.deleteRows(surplusStart, existing.length - rows.length);
+  }
+}
+
+// 写真アップロードとレシピ保存を1回の実行で行う。
+// アップロードはロック外、シート書き込みだけロック内。
+// 同じuploadId・同じレシピIDでの再送は再利用・上書きになる。
+function saveRecipeWithPhoto_(payload) {
+  var recipe = payload.recipe || {};
+  var photo = payload.photo || {};
+  var uploaded = uploadPhoto_(photo);
+  recipe.photoUrl = uploaded.photoUrl || uploaded.url || recipe.photoUrl || "";
+  var saved = withLock_(function () {
+    return saveRecipe_({ recipe: recipe });
+  }, 30000);
+  saved.photoUrl = recipe.photoUrl;
+  return saved;
 }
 
 // 「作りたい」フラグだけを更新する（レシピ全体・材料は触らない）。
@@ -981,31 +1089,100 @@ function assertShoppingSendAllowed_(folderName) {
     );
   }
 }
-function shoppingGet_() {
+function shoppingCacheKey_(kind) {
+  // URL自体はキーに残さず、ダイジェストだけ使う
+  var digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    shoppingUrl_(),
+    Utilities.Charset.UTF_8,
+  );
+  var hex = digest
+    .map(function (b) {
+      var v = b < 0 ? b + 256 : b;
+      return ("0" + v.toString(16)).slice(-2);
+    })
+    .join("");
+  return "shopping-" + kind + ":" + hex;
+}
+function shoppingGet_(useCache) {
+  var cache = null;
+  var cacheKey = "";
+  if (useCache) {
+    try {
+      cache = CacheService.getScriptCache();
+      cacheKey = shoppingCacheKey_("data");
+      var cached = cache.get(cacheKey);
+      if (cached) return JSON.parse(cached);
+    } catch (err) {
+      cache = null;
+    }
+  }
   var res = UrlFetchApp.fetch(shoppingUrl_(), { muteHttpExceptions: true });
+  var text = res.getContentText();
+  var data = JSON.parse(text);
+  if (data && data.error)
+    throw new Error("shopping-memo側エラー: " + data.error);
+  if (cache && text.length < 90000) {
+    try {
+      cache.put(cacheKey, text, 30);
+    } catch (err) {}
+  }
+  return data;
+}
+function clearShoppingCache_() {
+  try {
+    CacheService.getScriptCache().remove(shoppingCacheKey_("data"));
+  } catch (err) {}
+}
+function shoppingRequest_(action, payload) {
+  // shopping-memo側フロントの既定ownerIdに合わせる（プロパティで上書き可）
+  var ownerId = prop_("SHOPPING_OWNER_ID") || "owner_main";
+  var body = payload || {};
+  if (!body.ownerId) body.ownerId = ownerId;
+  return {
+    url: shoppingUrl_(),
+    method: "post",
+    contentType: "text/plain;charset=utf-8",
+    payload: JSON.stringify({ action: action, payload: body }),
+    muteHttpExceptions: true,
+  };
+}
+function parseShoppingResponse_(res) {
   var data = JSON.parse(res.getContentText());
   if (data && data.error)
     throw new Error("shopping-memo側エラー: " + data.error);
   return data;
 }
 function shoppingPost_(action, payload) {
-  // shopping-memo側フロントの既定ownerIdに合わせる（プロパティで上書き可）
-  var ownerId = prop_("SHOPPING_OWNER_ID") || "owner_main";
-  if (payload && !payload.ownerId) payload.ownerId = ownerId;
-  var res = UrlFetchApp.fetch(shoppingUrl_(), {
-    method: "post",
-    contentType: "text/plain;charset=utf-8",
-    payload: JSON.stringify({ action: action, payload: payload || {} }),
-    muteHttpExceptions: true,
-  });
-  var data = JSON.parse(res.getContentText());
-  if (data && data.error)
-    throw new Error("shopping-memo側エラー: " + data.error);
-  return data;
+  var request = shoppingRequest_(action, payload);
+  var res = UrlFetchApp.fetch(request.url, request);
+  return parseShoppingResponse_(res);
+}
+// 複数材料を1件ずつ順番に送ると、材料数×2回の往復で非常に遅くなる。
+// UrlFetchApp.fetchAllで小さな束（3件ずつ）に分けて並列送信する。
+// 全件同時ではなく束に分けるのは、shopping-memo側シートへの同時書き込みを
+// 抑えつつ往復回数を減らすため。戻り値は入力順の {data} / {error} 配列。
+function shoppingPostAll_(requests) {
+  var results = [];
+  var batchSize = 3;
+  for (var i = 0; i < requests.length; i += batchSize) {
+    var batch = requests.slice(i, i + batchSize).map(function (r) {
+      return shoppingRequest_(r.action, r.payload);
+    });
+    var responses = UrlFetchApp.fetchAll(batch);
+    responses.forEach(function (res) {
+      try {
+        results.push({ data: parseShoppingResponse_(res) });
+      } catch (err) {
+        results.push({ error: String((err && err.message) || err) });
+      }
+    });
+  }
+  return results;
 }
 
 function shoppingFolders_() {
-  var data = shoppingGet_();
+  var data = shoppingGet_(true);
   var folders = (data.folders || [])
     .map(function (f) {
       return {
@@ -1048,36 +1225,98 @@ function shoppingPriority_(item) {
   if (item && item.kind === "plus") return "低";
   return "高";
 }
-// 材料1件分のメモ＋アイテムを作る。メモ名＝アイテム名（shopping-memoの
-// 直接メモと同じ形）。戻り値は作成したメモID。
-function createShoppingMemoItem_(folderId, itemName, note, priority, memoText) {
-  var memoRes = shoppingPost_("createMemo", {
-    folderId: folderId,
-    title: itemName,
-    note: note || "",
+// 材料ごとのメモ＋アイテムを作る。メモ名＝アイテム名（shopping-memoの
+// 直接メモと同じ形）。createMemoを束で並列送信し、返ったメモIDで
+// saveShoppingItemも束で並列送信する。すべての応答が返るまで待つため、
+// この関数が戻った時点でshopping-memo側シートへの書き込みは終わっている
+// （途中で失敗した材料がある場合は、その旨をエラーで返す）。
+function createShoppingMemoItems_(folderId, entries) {
+  var memoResults = shoppingPostAll_(
+    entries.map(function (entry) {
+      return {
+        action: "createMemo",
+        payload: {
+          folderId: folderId,
+          title: entry.itemName,
+          note: entry.note || "",
+        },
+      };
+    }),
+  );
+  var usedMemoIds = {};
+  var memoIds = memoResults.map(function (result, idx) {
+    if (result.error) return "";
+    var memoRes = result.data || {};
+    var memoId =
+      memoRes.createdMemoId || (memoRes.memo && memoRes.memo.memoId) || "";
+    if (!memoId && memoRes.memos) {
+      var created = memoRes.memos.filter(function (m) {
+        return (
+          String(m.folderId || "") === String(folderId) &&
+          String(m.title || "") === entries[idx].itemName &&
+          !usedMemoIds[String(m.memoId || "")]
+        );
+      });
+      if (created.length) memoId = created[created.length - 1].memoId;
+    }
+    if (memoId) usedMemoIds[String(memoId)] = true;
+    return memoId ? String(memoId) : "";
   });
-  var memoId =
-    memoRes.createdMemoId || (memoRes.memo && memoRes.memo.memoId) || "";
-  if (!memoId && memoRes.memos) {
-    var created = memoRes.memos.filter(function (m) {
-      return (
-        String(m.folderId || "") === String(folderId) &&
-        String(m.title || "") === itemName
-      );
+
+  var itemRequests = [];
+  var itemEntryIndexes = [];
+  memoIds.forEach(function (memoId, idx) {
+    if (!memoId) return;
+    itemEntryIndexes.push(idx);
+    itemRequests.push({
+      action: "saveShoppingItem",
+      payload: {
+        memoId: memoId,
+        itemName: entries[idx].itemName,
+        priority: entries[idx].priority,
+        buyPlace: "",
+        dueDate: "",
+        productUrl: "",
+        memo: entries[idx].memoText || "",
+      },
     });
-    if (created.length) memoId = created[created.length - 1].memoId;
-  }
-  if (!memoId) throw new Error("shopping-memoのメモIDが取得できませんでした");
-  shoppingPost_("saveShoppingItem", {
-    memoId: memoId,
-    itemName: itemName,
-    priority: priority,
-    buyPlace: "",
-    dueDate: "",
-    productUrl: "",
-    memo: memoText || "",
   });
-  return memoId;
+  var itemResults = shoppingPostAll_(itemRequests);
+  var itemErrorByIndex = {};
+  itemResults.forEach(function (result, i) {
+    if (result.error) itemErrorByIndex[itemEntryIndexes[i]] = result.error;
+  });
+
+  var errors = [];
+  entries.forEach(function (entry, idx) {
+    if (memoResults[idx].error)
+      errors.push(entry.itemName + ": " + memoResults[idx].error);
+    else if (!memoIds[idx])
+      errors.push(entry.itemName + ": shopping-memoのメモIDが取得できませんでした");
+    else if (itemErrorByIndex[idx])
+      errors.push(entry.itemName + ": " + itemErrorByIndex[idx]);
+  });
+  clearShoppingCache_();
+  if (errors.length)
+    throw new Error(
+      "一部の材料を送信できませんでした（" +
+        errors.length +
+        "/" +
+        entries.length +
+        "件）。" +
+        errors.join(" / "),
+    );
+  return memoIds;
+}
+function createShoppingMemoItem_(folderId, itemName, note, priority, memoText) {
+  return createShoppingMemoItems_(folderId, [
+    {
+      itemName: itemName,
+      note: note,
+      priority: priority,
+      memoText: memoText,
+    },
+  ])[0];
 }
 
 function sendToShopping_(payload) {
@@ -1117,17 +1356,19 @@ function sendToShopping_(payload) {
     if (exists) return { ok: false, duplicate: true, title: title };
   }
 
-  var memoIds = items.map(function (item) {
-    var kindText = shoppingKindText_(item);
-    var note = "レシピ：" + title + (kindText ? "／" + kindText : "");
-    return createShoppingMemoItem_(
-      payload.folderId,
-      shoppingItemName_(item),
-      note,
-      shoppingPriority_(item),
-      note,
-    );
-  });
+  var memoIds = createShoppingMemoItems_(
+    payload.folderId,
+    items.map(function (item) {
+      var kindText = shoppingKindText_(item);
+      var note = "レシピ：" + title + (kindText ? "／" + kindText : "");
+      return {
+        itemName: shoppingItemName_(item),
+        note: note,
+        priority: shoppingPriority_(item),
+        memoText: note,
+      };
+    }),
+  );
   return { ok: true, memoIds: memoIds, itemCount: items.length };
 }
 
@@ -1151,7 +1392,7 @@ function sendPantryLow_(payload) {
   // 判定は payload の folderName で行う（設定値へのフォールバックでは判定しない）。
   assertShoppingSendAllowed_(payload.folderName);
 
-  var data = shoppingGet_();
+  var data = shoppingGet_(true);
   var memos = data.memos || [];
   // 材料名のメモ（noteが「常備食品の補充」。改名前の「常備材料の補充」も重複とみなす）
   var exists = memos.some(function (m) {

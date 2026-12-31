@@ -20,6 +20,9 @@ body {
 }
 body {
   margin: 0;
+  /* 常備食品の候補表示等で中身の高さが変わっても、
+     ブラウザのスクロールアンカーで表示位置を勝手にずらさない */
+  overflow-anchor: none;
   background: var(--bg);
   color: var(--ink);
   font-family:
@@ -1010,6 +1013,133 @@ legend {
   margin: -0.4rem 0 1rem;
   display: block;
 }
+/* 写真トリミング。枠の移動・四隅のドラッグは Pointer Events で扱い、
+   スマホでも画面スクロールと競合しないよう touch-action を切る */
+/* 登録フォーム（.modal: z-index 50）より必ず前面に出す。
+   .photo-crop-modal だけだと後方にある .modal の z-index に
+   同じ詳細度で上書きされるため、IDで詳細度を上げる */
+#photo-crop-modal {
+  z-index: 90;
+  isolation: isolate;
+}
+/* トリミング画面自体は暗くしない。背景は明るく薄くし、
+   シートとボタンは通常の濃い色で「押せる」見た目にする */
+#photo-crop-modal .modal-backdrop {
+  z-index: 0;
+  background: rgba(255, 253, 249, 0.72);
+}
+#photo-crop-modal .modal-sheet-wrap {
+  z-index: 2;
+}
+#photo-crop-modal .photo-crop-sheet {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  background: #ffffff;
+  color: #1f1d1a;
+  opacity: 1;
+  filter: none;
+  border: 1px solid #d8cfc2;
+  box-shadow: none;
+}
+#photo-crop-modal .photo-crop-sheet h2,
+#photo-crop-modal .photo-crop-help {
+  color: #1f1d1a;
+}
+#photo-crop-modal .photo-crop-sheet .btn,
+#photo-crop-modal .photo-crop-sheet .chip,
+#photo-crop-modal .crop-image {
+  opacity: 1;
+  filter: none;
+}
+#photo-crop-modal .photo-crop-sheet .btn,
+#photo-crop-modal .photo-crop-sheet .chip {
+  cursor: pointer;
+}
+#photo-crop-modal .photo-crop-sheet .btn-primary,
+#photo-crop-modal .photo-crop-sheet .chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+#photo-crop-modal .photo-crop-sheet .btn:not(.btn-primary),
+#photo-crop-modal .photo-crop-sheet .chip:not([aria-pressed="true"]) {
+  background: #ffffff;
+  border-color: #8a7f70;
+  color: #1f1d1a;
+}
+.photo-crop-ratios {
+  justify-content: center;
+  margin-bottom: 0.8rem;
+}
+.crop-stage {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  line-height: 0;
+  /* 範囲外を暗くする影が写真の外（シートやボタン）へ広がらないよう切る */
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.crop-image {
+  display: block;
+  max-width: 100%;
+  max-height: 55dvh;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+}
+/* 枠線は付けず、範囲外を薄く暗くして切り抜き範囲を示す。
+   影は .crop-stage の overflow: hidden で写真の中だけに収まる */
+.crop-box {
+  position: absolute;
+  border: none;
+  outline: none;
+  box-shadow: 0 0 0 9999px rgba(31, 29, 26, 0.45);
+  cursor: move;
+  touch-action: none;
+}
+.crop-handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: none;
+  touch-action: none;
+}
+.crop-handle-nw {
+  left: -14px;
+  top: -14px;
+  cursor: nwse-resize;
+}
+.crop-handle-ne {
+  right: -14px;
+  top: -14px;
+  cursor: nesw-resize;
+}
+.crop-handle-sw {
+  left: -14px;
+  bottom: -14px;
+  cursor: nesw-resize;
+}
+.crop-handle-se {
+  right: -14px;
+  bottom: -14px;
+  cursor: nwse-resize;
+}
+.photo-crop-help {
+  margin: 0.8rem 0 0;
+  font-size: 0.9rem;
+}
+.photo-crop-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
 .field-label {
   display: block;
   margin-bottom: 0.3rem;
@@ -1463,6 +1593,14 @@ pre.preview {
   color: var(--muted);
   font-size: 0.78rem;
 }
+.ingredient-name-option-register {
+  color: var(--accent-dark, var(--accent));
+  font-weight: 600;
+}
+.ingredient-name-option-register:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
 .alias-parent-option-meta,
 .ingredient-name-option-meta {
   display: block;
@@ -1551,6 +1689,75 @@ pre.preview {
 .ingredient-master-help {
   margin: 0 0 0.6rem;
   font-size: 0.9rem;
+}
+/* 材料・常備食品から開く食品マスタ登録パネル。
+   材料では材料欄の一番上、常備食品では追加入力のすぐ下に置く。 */
+.food-register-panel {
+  margin: 0.7rem 0 0.9rem;
+  padding: 0.8rem;
+  border: 1px solid #e3c9a8;
+  border-radius: var(--radius);
+  background: #fff8ee;
+}
+.food-register-panel[hidden] {
+  display: none;
+}
+.food-register-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.7rem;
+  margin-bottom: 0.65rem;
+}
+.food-register-title:focus {
+  outline: none;
+}
+.food-register-target {
+  color: var(--muted);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.food-register-fields {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.25fr) minmax(8.5rem, 0.8fr)
+    minmax(0, 1fr);
+  gap: 0.7rem;
+}
+.food-register-fields .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+.food-register-fields input,
+.food-register-fields select {
+  width: 100%;
+  min-width: 0;
+}
+.food-register-parent-combo {
+  margin-top: 0.3rem;
+}
+.food-register-parent-combo input {
+  margin-top: 0;
+}
+.food-register-msg {
+  margin: 0.55rem 0 0;
+}
+.food-register-msg:empty {
+  display: none;
+}
+.food-register-msg.is-error {
+  color: #a33b2e;
+}
+.food-register-actions {
+  margin-top: 0.7rem;
+}
+@media (max-width: 640px) {
+  .food-register-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .food-register-name-field {
+    grid-column: 1 / -1;
+  }
 }
 .ingredient-row {
   grid-template-columns: minmax(0, 1fr) 130px auto auto;
@@ -1651,3 +1858,61 @@ pre.preview {
   overflow-wrap: anywhere;
 }
 
+
+/* 材料で絞り込む */
+.filter-ingredients {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  margin-top: 0.65rem;
+}
+.filter-ingredients-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.filter-ingredient-combo {
+  min-width: 0;
+}
+.filter-ingredient-combo input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+.filter-ingredient-chips {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.filter-ingredient-chips:empty {
+  display: none;
+}
+.filter-ingredient-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: #f3e7dc;
+  border-color: #d8bfa8;
+}
+.filter-ingredient-chip .chip-x {
+  margin-left: 0.1rem;
+  padding: 0.1rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.list-loading {
+  grid-column: 1 / -1;
+}
+@media (max-width: 560px) {
+  .filter-ingredients {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filter-ingredients-label {
+    margin-bottom: -0.2rem;
+  }
+}

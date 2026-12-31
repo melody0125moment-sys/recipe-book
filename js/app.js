@@ -34,13 +34,29 @@ function formatTimeMin(min) {
 }
 const RECIPE_TAGS = [
   "ダイエット向け",
-  "火不使用",
+  "ズボラ飯",
   "簡単",
   "ちょっと大変",
   "作り置き",
   "お弁当",
+  "小腹満たし",
   "節約",
 ];
+// 旧タグ名は、新しいタグ名として表示・絞り込みする。
+// 編集保存時には新しい名前で保存される。
+const RENAMED_RECIPE_TAGS = {
+  火不使用: "ズボラ飯",
+};
+function normalizeRecipeTags(tags) {
+  const normalized = [];
+  (tags || []).forEach((tag) => {
+    const name = String(tag || "").trim();
+    if (!name) return;
+    const renamed = RENAMED_RECIPE_TAGS[name] || name;
+    if (!normalized.includes(renamed)) normalized.push(renamed);
+  });
+  return normalized;
+}
 // 「ありものでOK」は手動タグではなく、常備食品からの自動判定バッジ。
 // 登録・編集フォームのタグ選択肢には出さず、一覧の絞り込みチップにだけ出す。
 const ARUMONO_LABEL = "ありものでOK";
@@ -395,7 +411,9 @@ function prepareAliasRows(rows) {
 let aliasMap = new Map(); // 正規化した別名 -> 正規化した食品名
 let canonicalDisplayMap = new Map(); // 正規化した食品名 -> 表示用の食品名
 let aliasParentMap = new Map(); // 正規化した食品名 -> 正規化した親の食品名
+let aliasMapVersion = 0;
 function buildAliasMap(aliases) {
+  aliasMapVersion += 1;
   aliasMap = new Map();
   canonicalDisplayMap = new Map();
   aliasParentMap = new Map();
@@ -514,10 +532,12 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
 
   for (const name of cleanNames) {
     const key = normalizeName(name);
+    // 重複判定も食品マスタの食品名だけを正とする
+    // （旧別名だけが一致する名前は食品名として登録できる）。
     const duplicatedRow = effective.find(
       (row) =>
         normalizeName(row.canonical) !== editingKey &&
-        aliasRowNames(row).some((n) => normalizeName(n) === key),
+        normalizeName(row.canonical) === key,
     );
     if (duplicatedRow)
       return {
@@ -532,9 +552,9 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
   if (parentName) {
     if (normalizeName(canonical) === parentKey)
       return { error: "自分自身は所属にできません" };
-    // 所属は食品名で指定する。旧データの別名で入力された場合は食品名へ寄せる。
-    const parentRow = effective.find((row) =>
-      aliasRowNames(row).some((n) => normalizeName(n) === parentKey),
+    // 所属は食品マスタの食品名で指定する（旧別名では寄せない）。
+    const parentRow = effective.find(
+      (row) => normalizeName(row.canonical) === parentKey,
     );
     if (!parentRow) {
       // 未登録の所属は、保存時に確認して新規作成する
@@ -564,7 +584,8 @@ function validateAliasInput(names, parent, category, editingCanonical, rows) {
   };
 }
 // 所属入力の候補。所属を持たない食品だけを出し、選択中のカテゴリで絞り、
-// 入力途中の文字列で食品名を部分一致検索する（旧別名は検索だけ拾う）。
+// 入力途中の文字列で食品マスタの食品名だけを部分一致検索する
+// （旧別名・既存レシピの材料名・常備食品名は候補に使わない）。
 // 編集中の項目とその子孫（循環になるもの）、フォームで入力中の名前は除く。
 // 前方一致・食品名の一致を先に出し、カテゴリの定番順で並べる。
 function aliasParentCandidates(query, rows, editingCanonical, formNames, categoryFilter) {
@@ -588,18 +609,11 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames, categor
     if (row.parent) return;
     const canonicalKey = normalizeName(row.canonical);
     if (excluded.has(canonicalKey)) return;
-    const names = aliasRowNames(row);
-    if (names.some((name) => formNameKeys.has(normalizeName(name)))) return;
-    let best = null;
-    names.forEach((name, idx) => {
-      const key = normalizeName(name);
-      if (q && !key.includes(q)) return;
-      const score =
-        (q && key === q ? 0 : q && key.startsWith(q) ? 1 : 2) * 10 +
-        (idx === 0 ? 0 : 1);
-      if (!best || score < best.score) best = { name, score };
-    });
-    if (!best) return;
+    if (formNameKeys.has(canonicalKey)) return;
+    if (q && !canonicalKey.includes(q)) return;
+    const score =
+      (q && canonicalKey === q ? 0 : q && canonicalKey.startsWith(q) ? 1 : 2) *
+      10;
     const category = aliasEffectiveCategory(row, effective);
     if (categoryFilter && category !== categoryFilter) return;
     candidates.push({
@@ -607,10 +621,10 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames, categor
       aliases: [],
       names: [row.canonical],
       matchedName: row.canonical,
-      exactMatch: names.some((name) => normalizeName(name) === q),
+      exactMatch: !!q && canonicalKey === q,
       parent: row.parent || "",
       category,
-      score: best.score,
+      score,
       categoryRank: categoryRank(category),
     });
   });
@@ -625,9 +639,9 @@ function aliasParentCandidates(query, rows, editingCanonical, formNames, categor
     .slice(0, 20)
     .map(({ score, categoryRank, ...candidate }) => candidate);
 }
-// 食品マスタの候補。既存レシピの材料名は使わず、食品マスタに
-// 登録した項目だけを部分一致で出す。表示・選択とも食品名1つだけ
-// （旧別名は検索で拾うだけ）。
+// 食品マスタの候補。既存レシピの材料名・常備食品名・旧別名は使わず、
+// 食品マスタの食品名だけを正規化して部分一致検索する。
+// 表示・選択とも食品名そのものにする。
 function foodMasterCandidates(query, rows) {
   const q = normalizeName(query || "");
   if (!q) return [];
@@ -640,30 +654,23 @@ function foodMasterCandidates(query, rows) {
   };
   const candidates = [];
   effective.forEach((row) => {
-    const names = aliasRowNames(row);
-    let best = null;
-    names.forEach((name, idx) => {
-      const key = normalizeName(name);
-      if (!key.includes(q)) return;
-      const score =
-        (key === q ? 0 : key.startsWith(q) ? 1 : 2) * 10 +
-        (idx === 0 ? 0 : 1);
-      if (!best || score < best.score) best = { name, score };
-    });
-    if (!best) return;
+    const canonicalKey = normalizeName(row.canonical);
+    if (!canonicalKey.includes(q)) return;
+    const score =
+      (canonicalKey === q ? 0 : canonicalKey.startsWith(q) ? 1 : 2) * 10;
     const category = aliasEffectiveCategory(row, effective);
     candidates.push({
       type: "existing",
       name: row.canonical,
       matchedName: row.canonical,
-      exactMatch: names.some((name) => normalizeName(name) === q),
+      exactMatch: canonicalKey === q,
       canonical: row.canonical,
       aliases: [],
       names: [row.canonical],
       parent: row.parent || "",
       category,
       isCanonical: true,
-      score: best.score,
+      score,
       categoryRank: categoryRank(category),
     });
   });
@@ -704,6 +711,110 @@ function findFoodMasterItem(name, rows) {
 function isFoodMasterName(name, rows) {
   return !!findFoodMasterItem(name, rows);
 }
+// 食品名・旧別名のどちらかと正規化一致する既存項目を返す。
+// 旧別名を含む照合確認用で、候補表示・その場登録の判定には使わない。
+function findKnownFoodMasterItem(name, rows) {
+  const key = normalizeName(name || "");
+  if (!key) return null;
+  const effective = prepareAliasRows(rows || []);
+  const row = effective.find((item) =>
+    aliasRowNames(item).some((itemName) => normalizeName(itemName) === key),
+  );
+  if (!row) return null;
+  return {
+    canonical: row.canonical,
+    aliases: [],
+    names: [row.canonical],
+    matchedName: row.canonical,
+    parent: row.parent || "",
+    category: aliasEffectiveCategory(row, effective),
+  };
+}
+// 材料・常備食品の入力で、候補の最後に出す「その場で登録」候補。
+// 食品マスタの食品名と正規化一致する名前では出さない。
+// 旧別名だけが一致する名前は、食品名として登録できるよう候補を出す。
+function foodMasterRegisterCandidate(name, rows) {
+  const trimmed = String(name || "").trim();
+  if (!trimmed || findFoodMasterItem(trimmed, rows)) return null;
+  return {
+    type: "register",
+    name: trimmed,
+    matchedName: trimmed,
+    exactMatch: false,
+    canonical: trimmed,
+    aliases: [],
+    names: [trimmed],
+    parent: "",
+    category: guessFoodCategory(trimmed),
+    isCanonical: true,
+  };
+}
+// その場登録用の行を末尾に足す。食品名として既にある名前なら
+// 足さず既存項目を返す（旧別名だけの名前は食品名として新規登録する）。
+// カテゴリ・所属を指定でき、未登録の所属は missingParent として返す
+// （呼び出し側で確認してから保存すると、所属も一緒に新規作成される）。
+function appendFoodMasterRow(rows, name, options = {}) {
+  const currentRows = normalizeAliasRows(rows);
+  const existing = findFoodMasterItem(name, currentRows);
+  if (existing) return { rows: currentRows, item: existing, created: false };
+  const candidate = foodMasterRegisterCandidate(name, currentRows);
+  if (!candidate) return { rows: currentRows, item: null, created: false };
+  const category =
+    options.category !== undefined
+      ? String(options.category || "").trim()
+      : candidate.category;
+  const parent = String(options.parent || "").trim();
+  const result = validateAliasInput(
+    [candidate.name],
+    parent,
+    category,
+    "",
+    currentRows,
+  );
+  if (result.error) {
+    return {
+      rows: currentRows,
+      item: null,
+      created: false,
+      error: result.error,
+    };
+  }
+  const row = result.row;
+  const rowsToSave = [...currentRows];
+  if (result.missingParent) {
+    const parentCategory =
+      row.category || guessFoodCategory(result.missingParent) || "";
+    rowsToSave.push({
+      canonical: result.missingParent,
+      aliases: [],
+      parent: "",
+      category: parentCategory,
+    });
+    if (!row.category) row.category = parentCategory;
+  } else if (!row.category && row.parent) {
+    const parentRow = currentRows.find(
+      (item) => normalizeName(item.canonical) === normalizeName(row.parent),
+    );
+    if (parentRow) {
+      const parentCategory = aliasEffectiveCategory(parentRow, currentRows);
+      row.category = parentCategory === "未分類" ? "" : parentCategory;
+    }
+  }
+  rowsToSave.push(row);
+  return {
+    rows: rowsToSave,
+    item: {
+      canonical: row.canonical,
+      aliases: [],
+      names: [row.canonical],
+      matchedName: row.canonical,
+      parent: row.parent || "",
+      category: row.category || "未分類",
+    },
+    created: true,
+    missingParent: result.missingParent || "",
+  };
+}
 // 材料行の選択状態を検証する。名前があるのに食品マスタから
 // 選ばれていない行があれば、保存を止めるための情報を返す。
 function validateIngredientSelections(entries) {
@@ -723,7 +834,7 @@ function validateIngredientSelections(entries) {
       return {
         index: i,
         name,
-        error: `「${name}」は食品マスタにありません。先に食品マスタで登録してください。`,
+        error: `「${name}」は食品マスタにありません。候補の一番下から、カテゴリ・所属を選んで登録してください。`,
       };
   }
   return null;
@@ -1048,7 +1159,10 @@ const state = {
   pantryFolderPrompt: null,
   pantryLowPending: new Set(), // 処理中の常備食品（名前のキー）
   filterTags: new Set(),
+  filterIngredients: new Set(), // 材料で絞り込む（食品名。すべて含むAND条件）
   filterWant: false, // 「作りたい」フラグ付きだけ表示
+  currentView: "list",
+  shoppingFoldersLoadedFor: "", // フォルダ一覧キャッシュの接続先キー
   calCursor: null, // Date（カレンダーの基準日。月表示ではその月、週表示ではその週）
   calPeriodMonth: "", // YYYY-MM（週が月をまたいでも、選択中の年月を保持する）
   selectedDate: "",
@@ -1093,6 +1207,16 @@ function detectEnv() {
 // 名前に「テスト」を含むフォルダ宛てだけ許可する（誤送信防止）。
 function isTestFolderName(name) {
   return String(name || "").includes("テスト");
+}
+// shopping-memo連携の送り先は基本「スーパー」なので、フォルダ一覧に
+// あれば初期選択にする（開発環境のテストフォルダ制限は別途そのまま）。
+const DEFAULT_SHOPPING_FOLDER_NAME = "スーパー";
+function defaultShoppingFolder(folders) {
+  return (
+    (folders || []).find(
+      (f) => String((f && f.name) || "").trim() === DEFAULT_SHOPPING_FOLDER_NAME,
+    ) || null
+  );
 }
 function gasUrlFor(env) {
   return (
@@ -1302,18 +1426,25 @@ function isRetryableCommunicationError(err) {
 // 写真アップロードは同じuploadIdで送り、GAS側で既存ファイルを再利用する。
 // shopping-memo送信のような重複しうる外部送信には使わない。
 async function gasPostWithLockRetry(action, payload, onRetry, options) {
-  const waits = [1000, 2000, 4000];
+  // ロック競合はサーバー側で書き込まれていないことが確定しているため短めに、
+  // 通信失敗・タイムアウトは元の処理がサーバー側で続いている可能性があるため
+  // 長めに待ってから再送する（重なって実行されるとロック競合が増えるため）。
+  const lockWaits = [800, 1600, 3200];
+  const commWaits = [2500, 5000, 10000];
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await gasPost(action, payload, options);
     } catch (err) {
+      const lockConflict = isLockConflictError(err);
       if (
-        (!isLockConflictError(err) && !isRetryableCommunicationError(err)) ||
-        attempt >= waits.length
+        (!lockConflict && !isRetryableCommunicationError(err)) ||
+        attempt >= lockWaits.length
       )
         throw friendlyError(err);
-      if (onRetry) onRetry(attempt + 1);
-      await delay(waits[attempt]);
+      // 1回目の再送は通常の保存の範囲として表示を変えず、
+      // 2回目以降だけ呼び出し側に知らせる（「再試行中」が頻繁に出ないように）。
+      if (onRetry && attempt >= 1) onRetry(attempt + 1);
+      await delay(lockConflict ? lockWaits[attempt] : commWaits[attempt]);
     }
   }
 }
@@ -1363,6 +1494,8 @@ async function loadData() {
   state.envMismatch = false;
   renderEnvBadge();
   renderEnvWarning();
+  if (typeof document !== "undefined" && $("list-count"))
+    $("list-count").textContent = "読み込み中…";
   if (state.isMock) {
     state.data = loadMock();
   } else {
@@ -1380,6 +1513,7 @@ async function loadData() {
     };
   }
   (state.data.recipes || []).forEach((r) => {
+    r.tags = normalizeRecipeTags(r.tags);
     r.wantToMake = isWantToMake(r);
   });
   state.aliasRows = normalizeAliasRows(state.data.aliases);
@@ -1408,7 +1542,7 @@ function applyRecipeLocal(recipe, res) {
     url: String(recipe.url || ""),
     photoUrl: String(recipe.photoUrl || ""),
     type: String(recipe.type || "その他"),
-    tags: (recipe.tags || []).map(String),
+    tags: normalizeRecipeTags(recipe.tags),
     timeMin:
       recipe.timeMin === "" || recipe.timeMin == null
         ? ""
@@ -1508,10 +1642,40 @@ async function apiSaveRecipe(recipe, onRetry) {
     return { ok: true, id: recipe.id };
   }
   const res = await gasPostWithLockRetry("saveRecipe", { recipe }, onRetry, {
-    // GASが長く応答しない場合にSafariの「Load failed」になる前に区切り、
-    // 同じレシピIDで再送する（サーバー側で保存済みでも上書きになる）。
-    timeoutMs: 60000,
+    // 短すぎるタイムアウトで打ち切ると、サーバー側で処理中の保存と
+    // 再送分が重なってロック競合・再試行が増えるため、長めに待つ。
+    // 打ち切った場合も同じレシピIDで再送し、上書きになる。
+    timeoutMs: 90000,
   });
+  applyRecipeLocal(recipe, res);
+  return res;
+}
+// 写真アップロードとレシピ保存を1往復で行う。
+// 従来は uploadPhoto → saveRecipe と直列に2往復していたため、
+// GASの起動・リダイレクト待ちが2回分かかっていた。
+// 同じレシピID・同じuploadIdで再送するため、応答だけ失われても
+// レシピは上書き、写真は既存ファイル再利用で重複しない。
+async function apiSaveRecipeWithPhoto(recipe, photo, onRetry) {
+  assertEnvWritable();
+  if (!photo.uploadId) photo.uploadId = uid();
+  let res;
+  try {
+    res = await gasPostWithLockRetry(
+      "saveRecipeWithPhoto",
+      { recipe, photo: photoUploadPayload(photo) },
+      onRetry,
+      { timeoutMs: 120000 },
+    );
+  } catch (err) {
+    // 古いGAS（アクション未対応）の場合は従来の2往復に落とす。
+    if (!String(err.message || "").includes("不明なアクション")) throw err;
+    recipe.photoUrl = await apiUploadPhoto(photo, onRetry);
+    return apiSaveRecipe(recipe, onRetry);
+  }
+  if (res.photoUrl) {
+    recipe.photoUrl = res.photoUrl;
+    photo.uploadedUrl = res.photoUrl;
+  }
   applyRecipeLocal(recipe, res);
   return res;
 }
@@ -1522,7 +1686,9 @@ async function apiDeleteRecipe(id) {
     saveMock();
     return { ok: true };
   }
-  const res = await gasPostWithLockRetry("deleteRecipe", { id });
+  const res = await gasPostWithLockRetry("deleteRecipe", { id }, null, {
+    timeoutMs: 60000,
+  });
   applyDeleteRecipeLocal(id);
   return res;
 }
@@ -1550,7 +1716,9 @@ async function apiSavePlan(plan) {
     saveMock();
     return { ok: true, id: plan.id };
   }
-  const res = await gasPostWithLockRetry("savePlan", { plan });
+  const res = await gasPostWithLockRetry("savePlan", { plan }, null, {
+    timeoutMs: 60000,
+  });
   applyPlanLocal(plan, res);
   return res;
 }
@@ -1561,7 +1729,9 @@ async function apiDeletePlan(id) {
     saveMock();
     return { ok: true };
   }
-  const res = await gasPostWithLockRetry("deletePlan", { id });
+  const res = await gasPostWithLockRetry("deletePlan", { id }, null, {
+    timeoutMs: 60000,
+  });
   applyDeletePlanLocal(id);
   return res;
 }
@@ -1607,16 +1777,24 @@ async function apiSaveSettings(settings) {
   };
   return res;
 }
-async function loadShoppingFolders() {
+async function loadShoppingFolders(force = false) {
   if (state.isMock) {
     state.folderOptions = [
       { folderId: "mock-super", name: "スーパー" },
       { folderId: "mock-drug", name: "ドラッグストア" },
     ];
+    state.shoppingFoldersLoadedFor = "mock";
     return state.folderOptions;
   }
+  const cacheKey = `${state.env}:${state.gasUrl}`;
+  // 買い物モーダルを開くたびにGASを2段（Recipe Book→shopping-memo）経由して
+  // フォルダ一覧を取り直すと数秒待つため、同じ接続先では画面を開いている間
+  // キャッシュを使う。設定画面の「フォルダ取得」だけ強制再取得する。
+  if (!force && state.shoppingFoldersLoadedFor === cacheKey)
+    return state.folderOptions;
   const res = await gasPost("shoppingFolders", {});
   state.folderOptions = res.folders || [];
+  state.shoppingFoldersLoadedFor = cacheKey;
   return state.folderOptions;
 }
 async function apiSendPantryLow(name) {
@@ -1665,9 +1843,28 @@ async function apiSaveAliases(rows) {
     saveMock();
     return { ok: true };
   }
-  const res = await gasPostWithLockRetry("saveAliases", { aliases: userRows });
+  const res = await gasPostWithLockRetry(
+    "saveAliases",
+    { aliases: userRows },
+    null,
+    { timeoutMs: 90000 },
+  );
   applyAliasesLocal(userRows);
   return res;
+}
+// 材料・常備食品の入力から、その場で食品マスタへ1件登録する。
+// カテゴリ・所属は登録パネルで選んだ値を使い、未指定のカテゴリは
+// 名前から推測する。既にある名前は重複登録しない。
+async function apiRegisterFoodMasterItem(name, options = {}) {
+  if (autoFoodMasterRegistrationPromise)
+    await autoFoodMasterRegistrationPromise;
+  const appended = appendFoodMasterRow(state.aliasRows, name, options);
+  if (appended.error) throw new Error(appended.error);
+  if (!appended.item) throw new Error("食品名を入力してください。");
+  if (!appended.created) return appended.item;
+  await apiSaveAliases(appended.rows);
+  return findFoodMasterItem(appended.item.canonical, state.data.aliases) ||
+    appended.item;
 }
 
 // 既存レシピの材料（メイン・サブ・＋α）と常備食品のうち、
@@ -1921,14 +2118,14 @@ function isArumonoOk(recipe, pantryItems) {
   const items = pantryItems === undefined ? state.data.pantry || [] : pantryItems;
   return calcMissing(recipe, items).missing.length === 0;
 }
-function arumonoBadgeHtml(recipe) {
-  return isArumonoOk(recipe)
+function arumonoBadgeHtml(recipe, precomputedOk) {
+  return (precomputedOk === undefined ? isArumonoOk(recipe) : precomputedOk)
     ? `<span class="tag tag-auto"><i class="fa-solid fa-basket-shopping" aria-hidden="true"></i>${ARUMONO_LABEL}</span>`
     : "";
 }
 function manualTags(recipe) {
   // 既存データに手動タグとして混ざっていても無視する
-  return (recipe.tags || []).filter((t) => t !== ARUMONO_LABEL);
+  return normalizeRecipeTags(recipe.tags).filter((t) => t !== ARUMONO_LABEL);
 }
 /* ---------- 通知 ---------- */
 // 成功通知は短く、エラーは読めるよう長めに残す。
@@ -2133,22 +2330,61 @@ function updateAuthorFilterClear() {
 }
 
 /* ---------- 一覧 ---------- */
+// 検索のたびに全レシピの文字列正規化・材料照合を繰り返さないよう、
+// レシピごとに検索用インデックスを覚える。食品マスタが変わったら作り直す。
+const recipeSearchIndexCache = new WeakMap();
+function recipeSearchIndex(recipe) {
+  const cached = recipeSearchIndexCache.get(recipe);
+  if (cached && cached.aliasMapVersion === aliasMapVersion) return cached;
+  const ingredientNames = (recipe.ingredients || []).map((i) => i.name || "");
+  const index = {
+    aliasMapVersion,
+    haystacks: [
+      recipe.title,
+      recipe.type,
+      recipe.author,
+      ...normalizeRecipeTags(recipe.tags),
+    ].map((h) => normalizeName(h)),
+    ingredientKeys: ingredientNames.map((name) => normalizeName(name)),
+    ingredientResolved: ingredientNames.map((name) => resolveName(name)),
+    ingredientAncestors: ingredientNames.map((name) =>
+      aliasAncestors(resolveName(name)),
+    ),
+  };
+  recipeSearchIndexCache.set(recipe, index);
+  return index;
+}
 function recipeMatchesKeyword(recipe, query) {
   if (!query) return true;
   const q = normalizeName(query);
   const rq = resolveName(query);
-  const haystacks = [
-    recipe.title,
-    recipe.type,
-    recipe.author,
-    ...(recipe.tags || []),
-  ];
-  if (haystacks.some((h) => normalizeName(h).includes(q))) return true;
-  return (recipe.ingredients || []).some(
-    (i) =>
-      normalizeName(i.name).includes(q) ||
-      resolveName(i.name) === rq ||
-      namesMatch(i.name, query),
+  const index = recipeSearchIndex(recipe);
+  if (index.haystacks.some((h) => h.includes(q))) return true;
+  const queryAncestors = aliasAncestors(rq);
+  return index.ingredientKeys.some(
+    (key, i) =>
+      key.includes(q) ||
+      index.ingredientResolved[i] === rq ||
+      index.ingredientAncestors[i].has(rq) ||
+      queryAncestors.has(index.ingredientResolved[i]),
+  );
+}
+// 材料で絞り込む。選択した材料をすべて含むレシピだけを残す（AND条件）。
+// 親子関係も考慮する（例: 「豚肉」を選ぶと「豚バラ」のレシピも出る）。
+// メイン・サブ・＋αのどの材料でも「含む」とみなす。
+function recipeMatchesIngredientFilters(recipe, selectedNames) {
+  const selected = [...(selectedNames || [])].filter(Boolean);
+  if (!selected.length) return true;
+  const ingredientNames = (recipe.ingredients || []).map((i) => i.name || "");
+  return selected.every((selectedName) =>
+    ingredientNames.some((ingredientName) =>
+      namesMatch(ingredientName, selectedName),
+    ),
+  );
+}
+function filterRecipesByIngredients(recipes, selectedNames) {
+  return (recipes || []).filter((recipe) =>
+    recipeMatchesIngredientFilters(recipe, selectedNames),
   );
 }
 
@@ -2165,6 +2401,8 @@ function filteredRecipes() {
     if (time !== null && !(Number(r.timeMin) > 0 && Number(r.timeMin) <= time))
       return false;
     if (state.filterWant && !isWantToMake(r)) return false;
+    if (!recipeMatchesIngredientFilters(r, state.filterIngredients))
+      return false;
     if (state.filterTags.size) {
       const manualSelected = [...state.filterTags].filter(
         (t) => t !== ARUMONO_LABEL,
@@ -2272,8 +2510,8 @@ async function toggleWantToMake(id) {
   }
 }
 
-function cardHtml(recipe) {
-  const stats = cookedStats(recipe.id);
+function cardHtml(recipe, precomputed = {}) {
+  const stats = precomputed.stats || cookedStats(recipe.id);
   const photo = recipe.photoUrl
     ? `<img class="card-photo" src="${esc(recipe.photoUrl)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;card-photo-placeholder&quot;>${esc((recipe.title || "?").slice(0, 1))}</div>'">`
     : `<div class="card-photo-placeholder">${esc((recipe.title || "?").slice(0, 1))}</div>`;
@@ -2288,7 +2526,7 @@ function cardHtml(recipe) {
     .join("");
   const allTags = manualTags(recipe);
   const tags =
-    arumonoBadgeHtml(recipe) +
+    arumonoBadgeHtml(recipe, precomputed.arumonoOk) +
     allTags
       .slice(0, 2)
       .map((t) => `<span class="tag">${esc(t)}</span>`)
@@ -2312,13 +2550,53 @@ function cardHtml(recipe) {
 
 function renderList() {
   const list = filteredRecipes();
-  $("recipe-grid").innerHTML = list.map(cardHtml).join("");
+  // カードごとに予定・常備食品を全件走査しないよう、先にまとめて計算する。
+  const statsByRecipe = new Map();
+  (state.data.plans || []).forEach((plan) => {
+    if (plan.status !== "cooked") return;
+    const stats = statsByRecipe.get(plan.recipeId) || { count: 0, last: "" };
+    stats.count += 1;
+    if (String(plan.date || "") > stats.last) stats.last = String(plan.date || "");
+    statsByRecipe.set(plan.recipeId, stats);
+  });
+  $("recipe-grid").innerHTML = list
+    .map((recipe) =>
+      cardHtml(recipe, {
+        stats: statsByRecipe.get(recipe.id) || { count: 0, last: "" },
+        arumonoOk: isArumonoOk(recipe),
+      }),
+    )
+    .join("");
   $("list-empty").hidden = list.length > 0;
   $("list-count").textContent = `${list.length}件`;
   document.querySelectorAll("[data-recipe-id]").forEach((el) => {
     el.addEventListener("click", () => openDetail(el.dataset.recipeId));
   });
   bindWantButtons($("recipe-grid"));
+}
+function renderFilterIngredients() {
+  const box = $("filter-ingredient-chips");
+  if (!box) return;
+  box.innerHTML = [...state.filterIngredients]
+    .map(
+      (name) =>
+        `<span class="chip static filter-ingredient-chip">${esc(name)}<button type="button" class="chip-x" data-filter-ingredient-remove="${esc(name)}" aria-label="${esc(name)}の絞り込みを外す"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></span>`,
+    )
+    .join("");
+  box.querySelectorAll("[data-filter-ingredient-remove]").forEach((el) => {
+    el.addEventListener("click", () => {
+      state.filterIngredients.delete(el.dataset.filterIngredientRemove);
+      renderFilterIngredients();
+      renderList();
+    });
+  });
+}
+function addFilterIngredient(name) {
+  const clean = String(name || "").trim();
+  if (!clean || state.filterIngredients.has(clean)) return;
+  state.filterIngredients.add(clean);
+  renderFilterIngredients();
+  renderList();
 }
 function renderFilterTags() {
   $("filter-tags").innerHTML =
@@ -2747,9 +3025,597 @@ function updateIngredientSelectionState(input) {
   const status = row ? row.querySelector(".ingredient-selection-status") : null;
   if (!status) return;
   status.hidden = !unconfirmed;
+  const registerPanel = foodRegisterPanelStates.recipe;
+  const registerPanelOpenForInput =
+    registerPanel &&
+    !registerPanel.panel.hidden &&
+    registerPanel.targetInput === input;
   status.textContent = unconfirmed
-    ? "未確定：候補から選んでください。無い場合は先に食品マスタで登録してください。"
+    ? registerPanelOpenForInput
+      ? "材料欄の一番上の登録パネルで、カテゴリ・所属を選んで登録してください。"
+      : "候補から選ぶか、一番下からカテゴリ・所属を選んで登録してください。"
     : "";
+}
+
+/* ---------- その場で食品マスタへ登録するパネル ---------- */
+// 材料では材料欄の一番上、常備食品では追加入力のすぐ下に1つだけ表示する。
+// 複数の未登録材料がある場合は、対象を表示して1件ずつ登録し、
+// 登録できたら次の未登録材料へ進む。
+const foodRegisterPanelStates = { recipe: null, pantry: null };
+function foodRegisterPanelKeyForInput(input) {
+  return input && input.id === "pantry-input" ? "pantry" : "recipe";
+}
+function ensureFoodRegisterPanel(key) {
+  if (foodRegisterPanelStates[key]) return foodRegisterPanelStates[key];
+  const prefix = key === "pantry" ? "pantry-food-register" : "ingredient-food-register";
+  const panel = $(prefix);
+  if (!panel) return null;
+  const stateForPanel = {
+    key,
+    panel,
+    title: panel.querySelector(".food-register-title"),
+    targetLabel: panel.querySelector(".food-register-target"),
+    nameInput: panel.querySelector(".food-register-name"),
+    categorySelect: panel.querySelector(".food-register-category"),
+    parentInput: panel.querySelector(".food-register-parent"),
+    parentBox: panel.querySelector(".food-register-parent-suggestions"),
+    message: panel.querySelector(".food-register-msg"),
+    submitButton: panel.querySelector(".food-register-submit"),
+    cancelButton: panel.querySelector(".food-register-cancel"),
+    targetInput: null,
+    sourceName: "",
+    nameTouched: false,
+    categoryTouched: false,
+    parentCandidates: [],
+    parentActiveIndex: -1,
+    parentCloseTimer: null,
+    registering: false,
+    scrollSnapshot: null,
+  };
+  foodRegisterPanelStates[key] = stateForPanel;
+  return stateForPanel;
+}
+function foodRegisterTargetLabel(input, name) {
+  if (!input) return "";
+  if (input.id === "pantry-input") return `対象：常備食品「${name}」`;
+  const row = input.closest(".ingredient-row");
+  const kind = row ? row.dataset.rowKind : "main";
+  const label =
+    kind === "sub" ? "サブ材料" : kind === "plus" ? "＋α材料" : "材料";
+  return `対象：${label}「${name}」`;
+}
+function updateFoodRegisterPanelTarget(panelState) {
+  if (!panelState || !panelState.targetLabel) return;
+  const name =
+    panelState.nameInput.value.trim() || panelState.sourceName || "";
+  panelState.targetLabel.textContent = foodRegisterTargetLabel(
+    panelState.targetInput,
+    name,
+  );
+}
+function setFoodRegisterPanelMessage(panelState, message, type = "") {
+  if (!panelState || !panelState.message) return;
+  panelState.message.textContent = message || "";
+  panelState.message.classList.toggle("is-error", type === "error");
+}
+function populateFoodRegisterCategoryOptions(panelState, selected) {
+  const select = panelState.categorySelect;
+  if (!select) return;
+  const selectedCategory = String(selected || "").trim();
+  const categories = aliasCategoryOrder([
+    ...new Set([
+      ...ALIAS_CATEGORIES,
+      ...(state.data.aliases || [])
+        .map((row) => normalizeAliasRow(row).category)
+        .filter((category) => category && category !== "未分類"),
+      ...(selectedCategory ? [selectedCategory] : []),
+      "未分類",
+    ]),
+  ]);
+  select.innerHTML = categories
+    .map(
+      (category) =>
+        `<option value="${category === "未分類" ? "" : esc(category)}">${esc(category)}</option>`,
+    )
+    .join("");
+  select.value = selectedCategory;
+}
+function closeFoodRegisterParentSuggestions(panelState) {
+  if (!panelState) return;
+  if (panelState.parentCloseTimer) {
+    clearTimeout(panelState.parentCloseTimer);
+    panelState.parentCloseTimer = null;
+  }
+  panelState.parentCandidates = [];
+  panelState.parentActiveIndex = -1;
+  if (panelState.parentBox) {
+    panelState.parentBox.classList.remove("is-closing");
+    panelState.parentBox.hidden = true;
+    panelState.parentBox.innerHTML = "";
+  }
+  if (panelState.parentInput) {
+    panelState.parentInput.setAttribute("aria-expanded", "false");
+    panelState.parentInput.removeAttribute("aria-activedescendant");
+  }
+}
+function setFoodRegisterParentActiveIndex(panelState, index) {
+  const candidates = panelState.parentCandidates || [];
+  panelState.parentActiveIndex = candidates.length
+    ? Math.max(0, Math.min(index, candidates.length - 1))
+    : -1;
+  const box = panelState.parentBox;
+  if (!box) return;
+  box.querySelectorAll(".alias-parent-option").forEach((el, idx) => {
+    const active = idx === panelState.parentActiveIndex;
+    el.classList.toggle("is-active", active);
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) {
+      // 候補リストの中だけをスクロールさせ、パネルやモーダルを動かさない
+      const boxRect = box.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      if (elRect.top < boxRect.top) box.scrollTop -= boxRect.top - elRect.top;
+      else if (elRect.bottom > boxRect.bottom)
+        box.scrollTop += elRect.bottom - boxRect.bottom;
+    }
+  });
+  if (panelState.parentActiveIndex >= 0)
+    panelState.parentInput.setAttribute(
+      "aria-activedescendant",
+      `${panelState.parentBox.id}-option-${panelState.parentActiveIndex}`,
+    );
+  else panelState.parentInput.removeAttribute("aria-activedescendant");
+}
+function selectFoodRegisterParentSuggestion(panelState, index, deferClose = false) {
+  const candidate = (panelState.parentCandidates || [])[index];
+  if (!candidate) return;
+  panelState.parentInput.value = candidate.canonical;
+  if (!deferClose) {
+    closeFoodRegisterParentSuggestions(panelState);
+    panelState.parentInput.focus({ preventScroll: true });
+    return;
+  }
+  // タップ直後に候補を消すと後続clickが下のボタンへ抜けるため、
+  // 透明な候補を少し残して受け止める（食品マスタの所属候補と同じ）。
+  panelState.parentActiveIndex = -1;
+  panelState.parentInput.setAttribute("aria-expanded", "false");
+  panelState.parentInput.removeAttribute("aria-activedescendant");
+  panelState.parentBox.classList.add("is-closing");
+  if (panelState.parentCloseTimer)
+    clearTimeout(panelState.parentCloseTimer);
+  panelState.parentCloseTimer = setTimeout(
+    () => closeFoodRegisterParentSuggestions(panelState),
+    400,
+  );
+  panelState.parentInput.focus({ preventScroll: true });
+}
+function renderFoodRegisterParentSuggestions(panelState, force = false) {
+  if (!panelState || panelState.panel.hidden || panelState.registering)
+    return;
+  if (panelState.parentCloseTimer && !force) return;
+  if (panelState.parentCloseTimer) {
+    clearTimeout(panelState.parentCloseTimer);
+    panelState.parentCloseTimer = null;
+  }
+  panelState.parentBox.classList.remove("is-closing");
+  const candidates = aliasParentCandidates(
+    panelState.parentInput.value,
+    state.data.aliases,
+    "",
+    [panelState.nameInput.value.trim()].filter(Boolean),
+    panelState.categorySelect.value || "",
+  );
+  panelState.parentCandidates = candidates;
+  if (
+    panelState.parentActiveIndex >= candidates.length ||
+    panelState.parentActiveIndex < -1
+  )
+    panelState.parentActiveIndex = -1;
+  if (!candidates.length) {
+    panelState.parentBox.hidden = true;
+    panelState.parentBox.innerHTML = "";
+    panelState.parentInput.setAttribute("aria-expanded", "false");
+    panelState.parentInput.removeAttribute("aria-activedescendant");
+    return;
+  }
+  panelState.parentBox.innerHTML = candidates
+    .map(
+      (candidate, idx) => `<button type="button" class="alias-parent-option${idx === panelState.parentActiveIndex ? " is-active" : ""}" id="${panelState.parentBox.id}-option-${idx}" role="option" aria-selected="${idx === panelState.parentActiveIndex}" data-food-register-parent-option="${idx}">
+        <span class="alias-parent-option-main">
+          <span class="alias-parent-option-name">${esc(candidate.canonical)}</span>
+          <span class="alias-parent-option-category">${esc(candidate.category)}</span>
+        </span>
+      </button>`,
+    )
+    .join("");
+  panelState.parentBox.hidden = false;
+  panelState.parentInput.setAttribute("aria-expanded", "true");
+  if (panelState.parentActiveIndex >= 0)
+    panelState.parentInput.setAttribute(
+      "aria-activedescendant",
+      `${panelState.parentBox.id}-option-${panelState.parentActiveIndex}`,
+    );
+  else panelState.parentInput.removeAttribute("aria-activedescendant");
+  panelState.parentBox
+    .querySelectorAll("[data-food-register-parent-option]")
+    .forEach((el) => {
+      const idx = Number(el.dataset.foodRegisterParentOption);
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const snapshot = captureIngredientInputScroll(
+          panelState.parentInput,
+        );
+        selectFoodRegisterParentSuggestion(panelState, idx, true);
+        scheduleIngredientInputScrollRestore(snapshot);
+      });
+      el.addEventListener("pointerup", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      el.addEventListener("mouseenter", () =>
+        setFoodRegisterParentActiveIndex(panelState, idx),
+      );
+    });
+}
+function setFoodRegisterPanelDisabled(panelState, disabled) {
+  [
+    panelState.nameInput,
+    panelState.categorySelect,
+    panelState.parentInput,
+    panelState.submitButton,
+    panelState.cancelButton,
+  ].forEach((el) => {
+    if (el) el.disabled = disabled;
+  });
+}
+function closeFoodRegisterPanel(key, options = {}) {
+  const panelState = ensureFoodRegisterPanel(key);
+  if (!panelState || (panelState.registering && !options.force)) return false;
+  const targetInput = panelState.targetInput;
+  closeFoodRegisterParentSuggestions(panelState);
+  panelState.panel.hidden = true;
+  panelState.targetInput = null;
+  if (targetInput && targetInput.isConnected)
+    updateIngredientSelectionState(targetInput);
+  panelState.sourceName = "";
+  panelState.nameTouched = false;
+  panelState.categoryTouched = false;
+  setFoodRegisterPanelMessage(panelState, "");
+  setFoodRegisterPanelDisabled(panelState, false);
+  return true;
+}
+function closeFoodRegisterPanelForInput(input) {
+  if (!input) return;
+  const key = foodRegisterPanelKeyForInput(input);
+  const panelState = ensureFoodRegisterPanel(key);
+  if (panelState && panelState.targetInput === input)
+    closeFoodRegisterPanel(key);
+}
+function openFoodRegisterPanel(input, candidate = {}, options = {}) {
+  if (!input || !canRegisterFoodMasterFromInput(input)) return false;
+  if (
+    Object.values(foodRegisterPanelStates).some(
+      (panelState) => panelState && panelState.registering,
+    )
+  )
+    return false;
+  const key = foodRegisterPanelKeyForInput(input);
+  const panelState = ensureFoodRegisterPanel(key);
+  if (!panelState) return false;
+  closeFoodRegisterPanel(key === "recipe" ? "pantry" : "recipe");
+  const name = String(candidate.name || input.value || "").trim();
+  if (!name) return false;
+  panelState.targetInput = input;
+  panelState.sourceName = name;
+  panelState.nameTouched = false;
+  panelState.categoryTouched = false;
+  panelState.nameInput.value = name;
+  populateFoodRegisterCategoryOptions(
+    panelState,
+    candidate.category !== undefined
+      ? candidate.category
+      : guessFoodCategory(name),
+  );
+  panelState.parentInput.value = candidate.parent || "";
+  setFoodRegisterPanelMessage(panelState, "");
+  setFoodRegisterPanelDisabled(panelState, false);
+  closeFoodRegisterParentSuggestions(panelState);
+  updateFoodRegisterPanelTarget(panelState);
+  panelState.panel.hidden = false;
+  updateIngredientSelectionState(input);
+  if (options.focus !== false && panelState.title) {
+    // パネルは材料欄の一番上に出すが、開いたことで画面を勝手に
+    // スクロールさせない。フォーカスもスクロールなしで移す。
+    panelState.title.focus({ preventScroll: true });
+  }
+  return true;
+}
+function syncFoodRegisterPanelWithInput(input) {
+  if (!input) return;
+  const key = foodRegisterPanelKeyForInput(input);
+  const panelState = ensureFoodRegisterPanel(key);
+  if (
+    !panelState ||
+    panelState.panel.hidden ||
+    panelState.targetInput !== input ||
+    panelState.registering
+  )
+    return;
+  const name = input.value.trim();
+  if (!name || isIngredientSelectionConfirmed(input)) {
+    closeFoodRegisterPanel(key);
+    return;
+  }
+  panelState.sourceName = name;
+  if (!panelState.nameTouched) {
+    panelState.nameInput.value = name;
+    if (!panelState.categoryTouched)
+      populateFoodRegisterCategoryOptions(panelState, guessFoodCategory(name));
+    if (!panelState.parentBox.hidden)
+      renderFoodRegisterParentSuggestions(panelState, true);
+  }
+  updateFoodRegisterPanelTarget(panelState);
+}
+function completeFoodRegisterPanel(panelState, item, created) {
+  const key = panelState.key;
+  const targetInput = panelState.targetInput;
+  closeFoodRegisterPanel(key, { force: true });
+  if (targetInput && targetInput.isConnected) {
+    targetInput.value = item.canonical;
+    setIngredientSelection(targetInput, item.canonical, item.canonical);
+    ingredientNameSelecting = true;
+    targetInput.dispatchEvent(new Event("input", { bubbles: true }));
+    ingredientNameSelecting = false;
+  }
+  const message = created
+    ? `「${item.canonical}」を食品マスタに登録しました。`
+    : `「${item.canonical}」は登録済みのため選択しました。`;
+  showStatus(message);
+  if (key === "pantry") {
+    setInlineMessage("pantry-msg", message);
+    if (targetInput && targetInput.isConnected)
+      targetInput.focus({ preventScroll: true });
+    return;
+  }
+  // 複数の未登録材料がある場合は、次の1件を同じパネルで続けて登録できる。
+  const next = formIngredientEntries().find(
+    (entry) => entry.name && !entry.confirmed,
+  );
+  if (next) {
+    openFoodRegisterPanel(next.input, {
+      name: next.name,
+      category: guessFoodCategory(next.name),
+    });
+  } else if (targetInput && targetInput.isConnected) {
+    targetInput.focus({ preventScroll: true });
+  }
+}
+async function submitFoodRegisterPanel(key) {
+  const panelState = ensureFoodRegisterPanel(key);
+  if (!panelState || panelState.panel.hidden || panelState.registering)
+    return;
+  const targetInput = panelState.targetInput;
+  if (!targetInput || !targetInput.isConnected) {
+    closeFoodRegisterPanel(key, { force: true });
+    return;
+  }
+  const name = panelState.nameInput.value.trim();
+  const category = panelState.categorySelect.value || "";
+  const parent = panelState.parentInput.value.trim();
+  if (!name) {
+    setFoodRegisterPanelMessage(panelState, "食品名を入力してください。", "error");
+    panelState.nameInput.focus({ preventScroll: true });
+    return;
+  }
+  const preview = appendFoodMasterRow(state.aliasRows, name, {
+    category,
+    parent,
+  });
+  if (preview.error) {
+    setFoodRegisterPanelMessage(panelState, preview.error, "error");
+    (parent && preview.error.includes("所属")
+      ? panelState.parentInput
+      : panelState.nameInput
+    ).focus({ preventScroll: true });
+    return;
+  }
+  if (!preview.created && preview.item) {
+    completeFoodRegisterPanel(panelState, preview.item, false);
+    return;
+  }
+  if (
+    preview.missingParent &&
+    !confirm(
+      `所属「${preview.missingParent}」は未登録です。新規作成しますか？`,
+    )
+  ) {
+    setFoodRegisterPanelMessage(
+      panelState,
+      "所属が未登録のため登録しませんでした。",
+      "error",
+    );
+    panelState.parentInput.focus({ preventScroll: true });
+    return;
+  }
+  panelState.registering = true;
+  closeFoodRegisterParentSuggestions(panelState);
+  setFoodRegisterPanelDisabled(panelState, true);
+  setFoodRegisterPanelMessage(panelState, `「${name}」を登録中…`);
+  showBusy(`「${name}」を食品マスタに登録中…`);
+  try {
+    const item = await apiRegisterFoodMasterItem(name, { category, parent });
+    renderAliases();
+    panelState.registering = false;
+    completeFoodRegisterPanel(panelState, item, true);
+  } catch (err) {
+    panelState.registering = false;
+    setFoodRegisterPanelDisabled(panelState, false);
+    const message =
+      `「${name}」を食品マスタに登録できませんでした。` +
+      friendlyErrorMessage(err);
+    setFoodRegisterPanelMessage(panelState, message, "error");
+    showStatus(message, "error");
+    if (key === "pantry") setInlineMessage("pantry-msg", message, "error");
+    panelState.nameInput.focus({ preventScroll: true });
+  } finally {
+    panelState.registering = false;
+    hideBusy();
+  }
+}
+function bindFoodRegisterPanels() {
+  ["recipe", "pantry"].forEach((key) => {
+    const panelState = ensureFoodRegisterPanel(key);
+    if (!panelState || panelState.panel.dataset.bound === "1") return;
+    panelState.panel.dataset.bound = "1";
+    [
+      panelState.nameInput,
+      panelState.categorySelect,
+      panelState.parentInput,
+    ].forEach((field) => {
+      field.addEventListener("pointerdown", () => {
+        panelState.scrollSnapshot = captureIngredientInputScroll(field);
+      });
+      field.addEventListener("focusin", () => {
+        const snapshot =
+          panelState.scrollSnapshot &&
+          Date.now() - panelState.scrollSnapshot.capturedAt < 500
+            ? panelState.scrollSnapshot
+            : captureIngredientInputScroll(field);
+        scheduleIngredientInputScrollRestore(snapshot);
+      });
+      field.addEventListener("focusout", () => {
+        scheduleIngredientInputScrollRestore(
+          captureIngredientInputScroll(field),
+        );
+      });
+    });
+    panelState.nameInput.addEventListener("input", () => {
+      panelState.nameTouched =
+        panelState.nameInput.value.trim() !== panelState.sourceName;
+      if (!panelState.categoryTouched)
+        populateFoodRegisterCategoryOptions(
+          panelState,
+          guessFoodCategory(panelState.nameInput.value),
+        );
+      updateFoodRegisterPanelTarget(panelState);
+      setFoodRegisterPanelMessage(panelState, "");
+      if (!panelState.parentBox.hidden)
+        renderFoodRegisterParentSuggestions(panelState, true);
+    });
+    panelState.nameInput.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitFoodRegisterPanel(key);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeFoodRegisterPanel(key);
+      }
+    });
+    panelState.categorySelect.addEventListener("change", () => {
+      const snapshot =
+        panelState.scrollSnapshot &&
+        Date.now() - panelState.scrollSnapshot.capturedAt < 5000
+          ? panelState.scrollSnapshot
+          : captureIngredientInputScroll(panelState.categorySelect);
+      panelState.categoryTouched = true;
+      panelState.parentActiveIndex = -1;
+      // カテゴリを選んだだけでは所属欄へ移らず、候補も出さない。
+      // 所属欄にカーソルを当てる／タップ／フォーカスしたときに初めて候補を表示する。
+      closeFoodRegisterParentSuggestions(panelState);
+      scheduleIngredientInputScrollRestore(snapshot);
+    });
+    panelState.categorySelect.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        submitFoodRegisterPanel(key);
+      }
+    });
+    panelState.parentInput.addEventListener("focus", () =>
+      renderFoodRegisterParentSuggestions(panelState),
+    );
+    panelState.parentInput.addEventListener("click", () =>
+      renderFoodRegisterParentSuggestions(panelState),
+    );
+    // カーソルを当てただけでも候補を出す（カテゴリ選択直後には出さない）。
+    // フォーカスしていない状態で候補ごと離れたら閉じる。
+    panelState.parentInput.addEventListener("mouseenter", () =>
+      renderFoodRegisterParentSuggestions(panelState),
+    );
+    const parentCombo = panelState.parentInput.closest(
+      ".food-register-parent-combo",
+    );
+    if (parentCombo) {
+      parentCombo.addEventListener("mouseleave", () => {
+        if (document.activeElement !== panelState.parentInput)
+          closeFoodRegisterParentSuggestions(panelState);
+      });
+    }
+    panelState.parentInput.addEventListener("input", () => {
+      panelState.parentActiveIndex = -1;
+      renderFoodRegisterParentSuggestions(panelState, true);
+    });
+    panelState.parentInput.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      const open =
+        !panelState.parentBox.hidden &&
+        !panelState.parentBox.classList.contains("is-closing") &&
+        panelState.parentCandidates.length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (!open) renderFoodRegisterParentSuggestions(panelState, true);
+        setFoodRegisterParentActiveIndex(
+          panelState,
+          panelState.parentActiveIndex + 1,
+        );
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!open) renderFoodRegisterParentSuggestions(panelState, true);
+        setFoodRegisterParentActiveIndex(
+          panelState,
+          panelState.parentActiveIndex < 0
+            ? panelState.parentCandidates.length - 1
+            : panelState.parentActiveIndex - 1,
+        );
+      } else if (e.key === "Enter" && open && panelState.parentActiveIndex >= 0) {
+        e.preventDefault();
+        const snapshot = captureIngredientInputScroll(
+          panelState.parentInput,
+        );
+        selectFoodRegisterParentSuggestion(
+          panelState,
+          panelState.parentActiveIndex,
+        );
+        scheduleIngredientInputScrollRestore(snapshot);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        submitFoodRegisterPanel(key);
+      } else if (e.key === "Escape" && open) {
+        e.preventDefault();
+        closeFoodRegisterParentSuggestions(panelState);
+      } else if (e.key === "Tab") {
+        closeFoodRegisterParentSuggestions(panelState);
+      }
+    });
+    panelState.submitButton.addEventListener("click", () =>
+      submitFoodRegisterPanel(key),
+    );
+    panelState.cancelButton.addEventListener("click", () => {
+      const targetInput = panelState.targetInput;
+      if (closeFoodRegisterPanel(key) && targetInput && targetInput.isConnected)
+        targetInput.focus({ preventScroll: true });
+    });
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".food-register-parent-combo")) return;
+    Object.values(foodRegisterPanelStates).forEach((panelState) => {
+      if (panelState) closeFoodRegisterParentSuggestions(panelState);
+    });
+  });
 }
 
 function refreshSubForOptions(keepValues) {
@@ -2775,19 +3641,144 @@ function refreshSubForOptions(keepValues) {
 // フォーカスしたボタンの追従によりモーダルが勝手に動かないよう、
 // 操作前のスクロール位置をそのまま保つ。
 // （フォームを開くときの初期行追加では使わない。開いた直後は先頭へ戻すため）
-function withFormScrollPreserved(fn) {
+//
+// 以前はclick時点で位置を記録していたが、iOS Safariではclickが届く前に
+// ①入力欄からフォーカスが外れてキーボードが閉じ始める
+// ②ボタンへフォーカスが移ってブラウザがボタン位置へ追従スクロールする
+// ため、記録した時点で既にずれた位置を「保持」してしまっていた。
+// そのため追加・削除ボタンはpointerdown時点で位置を記録し、
+// preventDefaultでフォーカス移動（＝キーボード開閉）自体を起こさない。
+let formScrollRestoreTimers = [];
+let formScrollRestoreViewportHandler = null;
+let formScrollRestoreCancelHandler = null;
+function captureFormScroll() {
   const sheet = document.querySelector("#form-modal .modal-sheet");
-  if (!sheet) return fn();
-  const scrollTop = sheet.scrollTop;
-  const result = fn();
-  const restore = () => {
-    if (sheet.isConnected) sheet.scrollTop = scrollTop;
+  return {
+    sheet,
+    sheetTop: sheet ? sheet.scrollTop : null,
+    windowX: typeof window !== "undefined" ? window.scrollX : 0,
+    windowY: typeof window !== "undefined" ? window.scrollY : 0,
+    capturedAt: Date.now(),
   };
-  restore();
-  // レイアウト確定後（キーボードの開閉等で表示領域が変わった直後）にも
-  // 位置がずれていたら戻す
-  requestAnimationFrame(restore);
+}
+function restoreFormScroll(snapshot) {
+  if (!snapshot) return;
+  if (snapshot.sheet && snapshot.sheet.isConnected)
+    snapshot.sheet.scrollTop = snapshot.sheetTop;
+  if (
+    typeof window !== "undefined" &&
+    (window.scrollX !== snapshot.windowX ||
+      window.scrollY !== snapshot.windowY)
+  )
+    window.scrollTo(snapshot.windowX, snapshot.windowY);
+}
+function cancelFormScrollRestore() {
+  formScrollRestoreTimers.forEach((timer) => clearTimeout(timer));
+  formScrollRestoreTimers = [];
+  if (formScrollRestoreViewportHandler && window.visualViewport) {
+    window.visualViewport.removeEventListener(
+      "resize",
+      formScrollRestoreViewportHandler,
+    );
+    formScrollRestoreViewportHandler = null;
+  }
+  if (formScrollRestoreCancelHandler) {
+    window.removeEventListener(
+      "touchmove",
+      formScrollRestoreCancelHandler,
+    );
+    window.removeEventListener("wheel", formScrollRestoreCancelHandler);
+    formScrollRestoreCancelHandler = null;
+  }
+}
+function scheduleFormScrollRestore(snapshot) {
+  if (!snapshot) return;
+  cancelFormScrollRestore();
+  // 復元待ちの間に自分でスクロールし始めたら、復元で邪魔しない
+  formScrollRestoreCancelHandler = () => cancelFormScrollRestore();
+  window.addEventListener("touchmove", formScrollRestoreCancelHandler, {
+    passive: true,
+  });
+  window.addEventListener("wheel", formScrollRestoreCancelHandler, {
+    passive: true,
+  });
+  restoreFormScroll(snapshot);
+  requestAnimationFrame(() => restoreFormScroll(snapshot));
+  // iOS Safariのキーボード開閉・visualViewportの変化は遅れて来るため、
+  // 短い間隔で数回戻し、表示領域が変わった瞬間にも戻す。
+  [50, 180, 350, 600].forEach((delay) => {
+    formScrollRestoreTimers.push(
+      setTimeout(() => restoreFormScroll(snapshot), delay),
+    );
+  });
+  if (window.visualViewport) {
+    formScrollRestoreViewportHandler = () =>
+      restoreFormScroll(snapshot);
+    window.visualViewport.addEventListener(
+      "resize",
+      formScrollRestoreViewportHandler,
+    );
+    formScrollRestoreTimers.push(
+      setTimeout(() => cancelFormScrollRestore(), 700),
+    );
+  } else {
+    formScrollRestoreTimers.push(
+      setTimeout(() => cancelFormScrollRestore(), 700),
+    );
+  }
+}
+function withFormScrollPreserved(fn, snapshot) {
+  const snap =
+    snapshot && snapshot.sheet !== undefined
+      ? snapshot
+      : captureFormScroll();
+  const result = fn();
+  scheduleFormScrollRestore(snap);
   return result;
+}
+// 材料の追加・削除・補足ボタンのように、押してもフォーカスを移したくない
+// ボタン用。pointerdownで位置を記録してフォーカス移動を止め、
+// pointerupで実行する（clickだけに頼ると、フォーカス移動と
+// キーボード開閉によるスクロールがclickより先に起きてしまう）。
+// キーボード操作（Enter／Space）や支援技術からのclickは従来通り受ける。
+function bindFormActionButton(el, handler) {
+  if (!el) return;
+  let pointer = null;
+  let suppressClickUntil = 0;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    pointer = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      snapshot: captureFormScroll(),
+    };
+    // フォーカスを移さない＝入力中のキーボードも閉じない
+    e.preventDefault();
+  });
+  el.addEventListener("pointerup", (e) => {
+    if (!pointer || pointer.id !== e.pointerId) return;
+    const pressed = pointer;
+    pointer = null;
+    e.preventDefault();
+    // ボタンから指が大きくずれたら、スクロール操作として実行しない
+    if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 12)
+      return;
+    suppressClickUntil = Date.now() + 700;
+    handler(pressed.snapshot);
+  });
+  el.addEventListener("pointercancel", () => {
+    pointer = null;
+  });
+  el.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil) {
+      e.preventDefault();
+      return;
+    }
+    const snapshot = captureFormScroll();
+    el.blur();
+    handler(snapshot);
+  });
 }
 
 function addIngredientRow(kind, item, subForIndex, options = {}) {
@@ -2805,25 +3796,47 @@ function addIngredientRow(kind, item, subForIndex, options = {}) {
     const noteButton = row.querySelector(".ingredient-note-btn");
     const noteField = row.querySelector(".ingredient-note-field");
     if (noteButton && noteField) {
-      noteButton.addEventListener("click", () => {
+      bindFormActionButton(noteButton, (snapshot) => {
         const open = noteField.hidden;
+        const noteInput = noteField.querySelector(".ing-note");
+        if (!open && noteInput && document.activeElement === noteInput) {
+          // 閉じる補足欄にフォーカスが残らないよう、同じ行の材料名へ移す
+          // （キーボードを開いたままにし、開閉による移動を避ける）
+          const nameInput = row.querySelector(".ing-name");
+          if (nameInput) nameInput.focus({ preventScroll: true });
+          else noteInput.blur();
+        }
         noteField.hidden = !open;
         noteButton.classList.toggle("is-on", open);
         noteButton.setAttribute("aria-expanded", String(open));
-        if (open) {
-          const noteInput = noteField.querySelector(".ing-note");
-          if (noteInput) noteInput.focus({ preventScroll: true });
-        }
+        if (open && noteInput)
+          noteInput.focus({ preventScroll: true });
+        scheduleFormScrollRestore(snapshot);
       });
     }
-    row.querySelector(".row-remove").addEventListener("click", (e) => {
-      // 削除ボタンにフォーカスが残ると、行が消えた後に
-      // ブラウザがフォーカス位置へスクロールし直すことがある
-      e.currentTarget.blur();
+    bindFormActionButton(row.querySelector(".row-remove"), (snapshot) => {
+      const hadFocusInside =
+        document.activeElement && row.contains(document.activeElement);
+      closeFoodRegisterPanelForInput(row.querySelector(".ing-name"));
       withFormScrollPreserved(() => {
+        // フォーカス中の行を消すとキーボードが閉じて画面が動くため、
+        // 隣の行の材料名へフォーカスを移してから消す
+        let focusTarget = null;
+        if (hadFocusInside) {
+          const sibling =
+            row.nextElementSibling || row.previousElementSibling;
+          focusTarget =
+            sibling && sibling.querySelector
+              ? sibling.querySelector(".ing-name")
+              : null;
+        }
         row.remove();
         refreshSubForOptions();
-      });
+        if (focusTarget && focusTarget.isConnected)
+          focusTarget.focus({ preventScroll: true });
+        else if (hadFocusInside && document.activeElement)
+          document.activeElement.blur();
+      }, snapshot);
     });
     if (kind === "main") {
       row
@@ -2843,7 +3856,8 @@ function addIngredientRow(kind, item, subForIndex, options = {}) {
     // 新しい行へは自動でフォーカスしない
     // （スマホでキーボードが開いて画面がずれるのを避けるため）
   };
-  if (options.preserveScroll) withFormScrollPreserved(doAdd);
+  if (options.preserveScroll)
+    withFormScrollPreserved(doAdd, options.scrollSnapshot);
   else doAdd();
 }
 
@@ -2907,18 +3921,17 @@ function setIngredientNameActiveIndex(index) {
     `ingredient-name-option-${ingredientNameActiveIndex}`,
   );
 }
-function selectIngredientNameSuggestion(index, deferClose = false) {
-  const input = ingredientNameActiveInput;
-  const candidate = ingredientNameSuggestionItems[index];
-  if (!input || !candidate) return;
-  input.value = candidate.name;
-  setIngredientSelection(input, candidate.name, candidate.canonical);
-  ingredientNameSelecting = true;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  ingredientNameSelecting = false;
+function canRegisterFoodMasterFromInput(input) {
+  return !!(
+    input &&
+    (input.id === "pantry-input" || input.closest(".ingredient-row"))
+  );
+}
+function finishIngredientNameSelection(input, deferClose, options = {}) {
   if (!deferClose) {
     closeIngredientNameSuggestions();
-    input.focus({ preventScroll: true });
+    if (options.focusInput !== false)
+      input.focus({ preventScroll: true });
     return;
   }
   // 親候補と同じく、タップ直後に候補を消すと後続のclickが
@@ -2933,7 +3946,43 @@ function selectIngredientNameSuggestion(index, deferClose = false) {
     closeIngredientNameSuggestions,
     400,
   );
-  input.focus({ preventScroll: true });
+  if (options.focusInput !== false)
+    input.focus({ preventScroll: true });
+}
+function selectIngredientNameSuggestion(index, deferClose = false) {
+  const input = ingredientNameActiveInput;
+  const candidate = ingredientNameSuggestionItems[index];
+  if (!input || !candidate) return;
+  const scrollSnapshot =
+    ingredientInputScrollSnapshot &&
+    ingredientInputScrollSnapshot.input === input &&
+    Date.now() - ingredientInputScrollSnapshot.capturedAt < 500
+      ? ingredientInputScrollSnapshot
+      : captureIngredientInputScroll(input);
+  if (candidate.type === "register") {
+    finishIngredientNameSelection(input, deferClose, { focusInput: false });
+    openFoodRegisterPanel(input, candidate);
+    scheduleIngredientInputScrollRestore(scrollSnapshot);
+    return;
+  }
+  if (input.id === "filter-ingredient") {
+    // 材料絞り込みでは、選んだ材料をチップにして入力欄は空に戻す。
+    ingredientNameSelecting = true;
+    input.value = "";
+    clearIngredientSelection(input);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    ingredientNameSelecting = false;
+    addFilterIngredient(candidate.canonical || candidate.name);
+  } else {
+    input.value = candidate.name;
+    setIngredientSelection(input, candidate.name, candidate.canonical);
+    closeFoodRegisterPanelForInput(input);
+    ingredientNameSelecting = true;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    ingredientNameSelecting = false;
+  }
+  finishIngredientNameSelection(input, deferClose);
+  scheduleIngredientInputScrollRestore(scrollSnapshot);
 }
 function renderIngredientNameSuggestions(input, force = false) {
   const box = ingredientNameSuggestionBox(input);
@@ -2955,14 +4004,26 @@ function renderIngredientNameSuggestions(input, force = false) {
   ingredientNameSuggestionItems = foodMasterCandidates(
     input.value,
     state.data.aliases,
+  ).filter(
+    (candidate) =>
+      input.id !== "filter-ingredient" ||
+      !state.filterIngredients.has(candidate.canonical || candidate.name),
   );
+  if (canRegisterFoodMasterFromInput(input)) {
+    const registerCandidate = foodMasterRegisterCandidate(
+      input.value,
+      state.data.aliases,
+    );
+    if (registerCandidate)
+      ingredientNameSuggestionItems.push(registerCandidate);
+  }
   if (ingredientNameActiveIndex >= ingredientNameSuggestionItems.length)
     ingredientNameActiveIndex = -1;
   if (!ingredientNameSuggestionItems.length) {
     const hasQuery = !!input.value.trim();
     box.hidden = !hasQuery;
     box.innerHTML = hasQuery
-      ? '<div class="ingredient-name-option ingredient-name-option-empty" role="option" aria-selected="false" aria-disabled="true"><span class="ingredient-name-option-main"><span class="ingredient-name-option-name">食品マスタにありません</span></span><span class="ingredient-name-option-meta">先に食品マスタで登録してください</span></div>'
+      ? '<div class="ingredient-name-option ingredient-name-option-empty" role="option" aria-selected="false" aria-disabled="true"><span class="ingredient-name-option-main"><span class="ingredient-name-option-name">食品マスタにありません</span></span></div>'
       : "";
     input.setAttribute("aria-expanded", hasQuery ? "true" : "false");
     input.removeAttribute("aria-activedescendant");
@@ -2970,6 +4031,14 @@ function renderIngredientNameSuggestions(input, force = false) {
   }
   box.innerHTML = ingredientNameSuggestionItems
     .map((candidate, idx) => {
+      if (candidate.type === "register") {
+        const label = `＋「${candidate.name}」を食品マスタに登録…`;
+        return `<button type="button" class="ingredient-name-option ingredient-name-option-register${idx === ingredientNameActiveIndex ? " is-active" : ""}" id="ingredient-name-option-${idx}" role="option" aria-selected="${idx === ingredientNameActiveIndex}" data-ingredient-name-option="${idx}">
+        <span class="ingredient-name-option-main">
+          <span class="ingredient-name-option-name">${esc(label)}</span>
+        </span>
+      </button>`;
+      }
       const meta = [];
       if (candidate.parent) meta.push(`親：${candidate.parent}`);
       return `<button type="button" class="ingredient-name-option${idx === ingredientNameActiveIndex ? " is-active" : ""}" id="ingredient-name-option-${idx}" role="option" aria-selected="${idx === ingredientNameActiveIndex}" data-ingredient-name-option="${idx}">
@@ -3009,25 +4078,194 @@ function renderIngredientNameSuggestions(input, force = false) {
     );
   });
 }
+// 材料名・常備食品の入力開始（フォーカス・候補表示）と終了
+// （候補選択・フォーカス外れ）で、モーダルやページが勝手に
+// スクロールしないよう、操作前の位置を記録して戻す。
+// iOS Safariはキーボードの開閉に合わせて少し遅れてスクロールするため、
+// 直後だけでなく短い間隔で数回だけ同じ位置へ戻す。
+let ingredientInputScrollSnapshot = null;
+let ingredientInputScrollRestoreTimers = [];
+function captureIngredientInputScroll(input) {
+  if (!input) return null;
+  const sheet = input.closest
+    ? input.closest("#form-modal .modal-sheet")
+    : null;
+  return {
+    input,
+    sheet,
+    sheetTop: sheet ? sheet.scrollTop : null,
+    windowX: typeof window !== "undefined" ? window.scrollX : 0,
+    windowY: typeof window !== "undefined" ? window.scrollY : 0,
+    capturedAt: Date.now(),
+  };
+}
+function restoreIngredientInputScroll(snapshot) {
+  if (!snapshot) return;
+  if (snapshot.sheet && snapshot.sheet.isConnected)
+    snapshot.sheet.scrollTop = snapshot.sheetTop;
+  if (
+    typeof window !== "undefined" &&
+    (window.scrollX !== snapshot.windowX ||
+      window.scrollY !== snapshot.windowY)
+  )
+    window.scrollTo(snapshot.windowX, snapshot.windowY);
+}
+let ingredientInputScrollViewportHandler = null;
+let ingredientInputScrollCancelHandler = null;
+function cancelIngredientInputScrollRestore() {
+  ingredientInputScrollRestoreTimers.forEach((timer) =>
+    clearTimeout(timer),
+  );
+  ingredientInputScrollRestoreTimers = [];
+  if (ingredientInputScrollViewportHandler && window.visualViewport) {
+    window.visualViewport.removeEventListener(
+      "resize",
+      ingredientInputScrollViewportHandler,
+    );
+    ingredientInputScrollViewportHandler = null;
+  }
+  if (ingredientInputScrollCancelHandler) {
+    window.removeEventListener(
+      "touchmove",
+      ingredientInputScrollCancelHandler,
+    );
+    window.removeEventListener(
+      "wheel",
+      ingredientInputScrollCancelHandler,
+    );
+    ingredientInputScrollCancelHandler = null;
+  }
+}
+function scheduleIngredientInputScrollRestore(snapshot) {
+  if (!snapshot) return;
+  cancelIngredientInputScrollRestore();
+  ingredientInputScrollCancelHandler = () =>
+    cancelIngredientInputScrollRestore();
+  window.addEventListener(
+    "touchmove",
+    ingredientInputScrollCancelHandler,
+    { passive: true },
+  );
+  window.addEventListener("wheel", ingredientInputScrollCancelHandler, {
+    passive: true,
+  });
+  restoreIngredientInputScroll(snapshot);
+  requestAnimationFrame(() => restoreIngredientInputScroll(snapshot));
+  [50, 180, 350, 600].forEach((delay) => {
+    ingredientInputScrollRestoreTimers.push(
+      setTimeout(() => restoreIngredientInputScroll(snapshot), delay),
+    );
+  });
+  if (window.visualViewport) {
+    ingredientInputScrollViewportHandler = () =>
+      restoreIngredientInputScroll(snapshot);
+    window.visualViewport.addEventListener(
+      "resize",
+      ingredientInputScrollViewportHandler,
+    );
+    ingredientInputScrollRestoreTimers.push(
+      setTimeout(() => cancelIngredientInputScrollRestore(), 700),
+    );
+  } else {
+    ingredientInputScrollRestoreTimers.push(
+      setTimeout(() => cancelIngredientInputScrollRestore(), 700),
+    );
+  }
+}
+function withIngredientInputScrollPreserved(input, fn) {
+  const snapshot = captureIngredientInputScroll(input);
+  const result = fn();
+  restoreIngredientInputScroll(snapshot);
+  requestAnimationFrame(() => restoreIngredientInputScroll(snapshot));
+  return result;
+}
 function bindIngredientNameSuggestions() {
+  // フォーカスが移る前の位置を、タップ／Tabの時点で記録する。
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const input = e.target.closest(".ingredient-name-input");
+      if (input) {
+        ingredientInputScrollSnapshot =
+          captureIngredientInputScroll(input);
+        return;
+      }
+      if (
+        e.target.closest("[data-ingredient-name-option]") &&
+        ingredientNameActiveInput
+      ) {
+        ingredientInputScrollSnapshot = captureIngredientInputScroll(
+          ingredientNameActiveInput,
+        );
+        return;
+      }
+      // 入力欄の外をタップした瞬間（フォーカスが外れてキーボードが
+      // 閉じ始める前）の位置を記録する。focusout時点で記録すると、
+      // 既にずれた位置を保持してしまうことがある。
+      const active = document.activeElement;
+      if (
+        active &&
+        active.classList &&
+        active.classList.contains("ingredient-name-input")
+      )
+        ingredientInputScrollSnapshot =
+          captureIngredientInputScroll(active);
+    },
+    true,
+  );
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Tab") return;
+      const input =
+        e.target.closest && e.target.closest(".ingredient-name-input");
+      ingredientInputScrollSnapshot = captureIngredientInputScroll(
+        input || document.activeElement,
+      );
+    },
+    true,
+  );
   document.addEventListener("input", (e) => {
     if (ingredientNameSelecting) return;
     const input = e.target.closest(".ingredient-name-input");
     if (!input) return;
-    if (input.value.trim() !== (input.dataset.foodSelectedName || ""))
-      clearIngredientSelection(input);
-    else updateIngredientSelectionState(input);
-    ingredientNameActiveIndex = -1;
-    renderIngredientNameSuggestions(input, true);
+    withIngredientInputScrollPreserved(input, () => {
+      if (input.value.trim() !== (input.dataset.foodSelectedName || ""))
+        clearIngredientSelection(input);
+      else updateIngredientSelectionState(input);
+      syncFoodRegisterPanelWithInput(input);
+      ingredientNameActiveIndex = -1;
+      renderIngredientNameSuggestions(input, true);
+    });
   });
   document.addEventListener("focusin", (e) => {
     const input = e.target.closest(".ingredient-name-input");
-    if (
-      input &&
-      input.value.trim() &&
-      !isIngredientSelectionConfirmed(input)
-    )
-      renderIngredientNameSuggestions(input);
+    if (!input) return;
+    const snapshot =
+      ingredientInputScrollSnapshot &&
+      Date.now() - ingredientInputScrollSnapshot.capturedAt < 500
+        ? ingredientInputScrollSnapshot
+        : captureIngredientInputScroll(input);
+    if (input.value.trim() && !isIngredientSelectionConfirmed(input)) {
+      withIngredientInputScrollPreserved(input, () =>
+        renderIngredientNameSuggestions(input),
+      );
+    }
+    scheduleIngredientInputScrollRestore(snapshot);
+  });
+  document.addEventListener("focusout", (e) => {
+    const input = e.target.closest(".ingredient-name-input");
+    if (!input) return;
+    const snapshot =
+      ingredientInputScrollSnapshot &&
+      ingredientInputScrollSnapshot.input === input &&
+      Date.now() - ingredientInputScrollSnapshot.capturedAt < 1000
+        ? ingredientInputScrollSnapshot
+        : captureIngredientInputScroll(input);
+    const next = e.relatedTarget;
+    if (!next || !next.closest || !next.closest(".ingredient-name-combo"))
+      closeIngredientNameSuggestions();
+    scheduleIngredientInputScrollRestore(snapshot);
   });
   // 常備食品のEnter追加より先に候補選択を処理するためcaptureで拾う
   document.addEventListener(
@@ -3076,6 +4314,8 @@ function bindIngredientNameSuggestions() {
         if (input.id === "pantry-input" && exactIndex >= 0) {
           selectIngredientNameSuggestion(exactIndex);
           if (isIngredientSelectionConfirmed(input)) addPantryItem();
+        } else if (input.id === "filter-ingredient" && exactIndex >= 0) {
+          selectIngredientNameSuggestion(exactIndex);
         }
       } else if (e.key === "Escape" && open) {
         e.preventDefault();
@@ -3094,6 +4334,7 @@ function bindIngredientNameSuggestions() {
 }
 
 function openForm(recipe) {
+  closeFoodRegisterPanel("recipe", { force: true });
   $("form-title").textContent = recipe ? "レシピ編集" : "レシピ登録";
   $("f-id").value = recipe ? recipe.id : "";
   $("f-url").value = recipe ? recipe.url || "" : "";
@@ -3106,12 +4347,27 @@ function openForm(recipe) {
   if (existingPhoto.startsWith("data:")) {
     pendingPhoto = {
       dataUrl: existingPhoto,
+      sourceDataUrl: existingPhoto,
+      sourceWidth: 0,
+      sourceHeight: 0,
       mimeType: "image/jpeg",
       name: "photo.jpg",
       bytes: dataUrlBytes(existingPhoto),
+      cropRect: null,
       uploadId: uid(),
       uploadedUrl: "",
+      uploadPromise: null,
+      uploadError: null,
     };
+    // トリミング用に元画像の大きさだけ後から測る
+    loadImageElement(existingPhoto)
+      .then((img) => {
+        if (pendingPhoto && pendingPhoto.sourceDataUrl === existingPhoto) {
+          pendingPhoto.sourceWidth = img.naturalWidth;
+          pendingPhoto.sourceHeight = img.naturalHeight;
+        }
+      })
+      .catch(() => {});
     $("f-photo").value = "";
     setPhotoMsg("登録済みの写真");
   } else {
@@ -3155,8 +4411,9 @@ function openForm(recipe) {
   $("f-meta-msg").textContent = "";
   updatePhotoPreview();
 
+  const formTags = normalizeRecipeTags(recipe && recipe.tags);
   $("f-tags").innerHTML = RECIPE_TAGS.map((t) => {
-    const on = recipe && (recipe.tags || []).includes(t);
+    const on = formTags.includes(t);
     return `<button type="button" class="chip ${on ? "is-on" : ""}" data-form-tag="${esc(t)}">${esc(t)}</button>`;
   }).join("");
   document.querySelectorAll("[data-form-tag]").forEach((el) => {
@@ -3172,12 +4429,11 @@ function openForm(recipe) {
   mains.forEach((m, idx) => {
     mainIndexById[m.id] = idx;
   });
-  if (mains.length) mains.forEach((m) => addIngredientRow("main", m));
-  else {
-    addIngredientRow("main");
-    addIngredientRow("main");
-    addIngredientRow("main");
-  }
+  // 材料欄は最初から10枠表示する。編集時は既存材料＋空枠で
+  // 合計10枠以上にし、既存が10件超ならその分だけ表示する。
+  // 空枠は保存時に無視される（collectFormRecipe / 検証とも空行を通す）。
+  mains.forEach((m) => addIngredientRow("main", m));
+  for (let i = mains.length; i < 10; i++) addIngredientRow("main");
   ingredients
     .filter((i) => i.kind === "sub")
     .forEach((s) => addIngredientRow("sub", s, mainIndexById[s.subForId]));
@@ -3301,8 +4557,10 @@ function collectFormRecipe() {
     author: $("f-author").value.trim(),
     timeMin: $("f-time").value ? Number($("f-time").value) : "",
     servings: currentFormServings(),
-    tags: [...document.querySelectorAll("[data-form-tag].is-on")].map(
-      (el) => el.dataset.formTag,
+    tags: normalizeRecipeTags(
+      [...document.querySelectorAll("[data-form-tag].is-on")].map(
+        (el) => el.dataset.formTag,
+      ),
     ),
     memo: $("f-memo").value.trim(),
     wantToMake: existing ? isWantToMake(existing) : false,
@@ -3311,11 +4569,14 @@ function collectFormRecipe() {
   };
 }
 
-/* ---------- 写真アップロード ---------- */
-const PHOTO_MAX_SIZE = 1000; // 長辺の最大px
+/* ---------- 写真アップロード・トリミング ---------- */
+const PHOTO_MAX_SIZE = 1000; // アップロードする写真の長辺の最大px
+const PHOTO_SOURCE_MAX_SIZE = 1600; // トリミング用に保持する元画像の長辺の最大px
 const PHOTO_JPEG_QUALITY = 0.82;
 // モック（localStorage）保存時の警告しきい値。dataURLの文字数で見る。
 const PHOTO_MOCK_WARN_CHARS = 800000;
+const CROP_RATIO_4_3 = 4 / 3;
+const CROP_MIN_FRACTION = 0.08; // 枠の最小幅・高さ（画像に対する割合）
 
 function dataUrlBytes(dataUrl) {
   const base64 = String(dataUrl || "").split(",")[1] || "";
@@ -3327,7 +4588,120 @@ function formatBytes(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + "MB";
 }
 
-// 画像ファイルを長辺1000px・JPEGに縮小してdataURLにする。
+/* トリミング枠の計算。座標は画像に対する割合（0〜1）で持つ。
+   ratio はピクセルでの幅/高さ。null なら自由比率。 */
+function cropHeightForWidth(width, srcW, srcH, ratio) {
+  return (width * srcW) / (ratio * srcH);
+}
+function initialCropRect(srcW, srcH, ratio) {
+  if (!ratio) return { x: 0, y: 0, w: 1, h: 1 };
+  let w = 1;
+  let h = cropHeightForWidth(w, srcW, srcH, ratio);
+  if (h > 1) {
+    h = 1;
+    w = (h * ratio * srcH) / srcW;
+  }
+  return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+}
+function clampCropRect(rect, srcW, srcH, ratio) {
+  let w = Math.min(1, Math.max(CROP_MIN_FRACTION, rect.w));
+  let h = ratio
+    ? cropHeightForWidth(w, srcW, srcH, ratio)
+    : Math.min(1, Math.max(CROP_MIN_FRACTION, rect.h));
+  if (h > 1) {
+    h = 1;
+    if (ratio) w = (h * ratio * srcH) / srcW;
+  }
+  return {
+    x: Math.min(Math.max(0, rect.x), 1 - w),
+    y: Math.min(Math.max(0, rect.y), 1 - h),
+    w,
+    h,
+  };
+}
+function moveCropRect(rect, dx, dy, srcW, srcH, ratio) {
+  return clampCropRect(
+    { ...rect, x: rect.x + dx, y: rect.y + dy },
+    srcW,
+    srcH,
+    ratio,
+  );
+}
+// 四隅（nw/ne/sw/se）をポインター位置（割合座標）まで動かす。
+// 反対側の隅は固定し、比率指定時は幅から高さを決める。
+function resizeCropRect(rect, handle, point, srcW, srcH, ratio) {
+  const anchorX = handle.includes("w") ? rect.x + rect.w : rect.x;
+  const anchorY = handle.includes("n") ? rect.y + rect.h : rect.y;
+  let w = Math.abs(point.x - anchorX);
+  let h = ratio
+    ? cropHeightForWidth(w, srcW, srcH, ratio)
+    : Math.abs(point.y - anchorY);
+  // 画像の外へはみ出さないよう、固定した隅から取れる最大に収める
+  const maxW = handle.includes("w") ? anchorX : 1 - anchorX;
+  const maxH = handle.includes("n") ? anchorY : 1 - anchorY;
+  if (w > maxW) {
+    w = maxW;
+    if (ratio) h = cropHeightForWidth(w, srcW, srcH, ratio);
+  }
+  if (h > maxH) {
+    h = maxH;
+    if (ratio) w = (h * ratio * srcH) / srcW;
+  }
+  w = Math.max(CROP_MIN_FRACTION, w);
+  h = ratio
+    ? cropHeightForWidth(w, srcW, srcH, ratio)
+    : Math.max(CROP_MIN_FRACTION, h);
+  return clampCropRect(
+    {
+      x: handle.includes("w") ? anchorX - w : anchorX,
+      y: handle.includes("n") ? anchorY - h : anchorY,
+      w,
+      h,
+    },
+    srcW,
+    srcH,
+    ratio,
+  );
+}
+function cropRectForRatio(rect, srcW, srcH, ratio) {
+  if (!ratio) return clampCropRect(rect, srcW, srcH, null);
+  const centerX = rect.x + rect.w / 2;
+  const centerY = rect.y + rect.h / 2;
+  const fitted = initialCropRect(srcW, srcH, ratio);
+  const w = Math.min(rect.w, fitted.w);
+  const h = cropHeightForWidth(w, srcW, srcH, ratio);
+  return clampCropRect(
+    { x: centerX - w / 2, y: centerY - h / 2, w, h },
+    srcW,
+    srcH,
+    ratio,
+  );
+}
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("画像を読み込めませんでした"));
+    img.src = src;
+  });
+}
+function drawToJpegDataUrl(source, sx, sy, sw, sh, maxSize, quality) {
+  const scale = Math.min(1, maxSize / Math.max(sw, sh));
+  const width = Math.max(1, Math.round(sw * scale));
+  const height = Math.max(1, Math.round(sh * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  // PNG等の透明部分がJPEGで黒くならないよう白で塗る
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
+  return { dataUrl: canvas.toDataURL("image/jpeg", quality), width, height };
+}
+
+// 画像ファイルをトリミング用の元画像（長辺1600px・JPEG）にする。
 // EXIFの回転情報は createImageBitmap の imageOrientation: "from-image" で反映する。
 // 対応していないブラウザでは通常の読み込みに落とす（その場合は横向きになることがある）。
 async function resizeImageFile(file) {
@@ -3346,40 +4720,56 @@ async function resizeImageFile(file) {
       }
     } else {
       objectUrl = URL.createObjectURL(file);
-      bitmap = await new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("画像を読み込めませんでした"));
-        img.src = objectUrl;
-      });
+      bitmap = await loadImageElement(objectUrl);
     }
     const srcW = bitmap.width || bitmap.naturalWidth;
     const srcH = bitmap.height || bitmap.naturalHeight;
     if (!srcW || !srcH) throw new Error("画像の大きさが取得できませんでした");
-    const scale = Math.min(1, PHOTO_MAX_SIZE / Math.max(srcW, srcH));
-    const width = Math.max(1, Math.round(srcW * scale));
-    const height = Math.max(1, Math.round(srcH * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    // PNG等の透明部分がJPEGで黒くならないよう白で塗る
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(bitmap, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL("image/jpeg", PHOTO_JPEG_QUALITY);
+    const drawn = drawToJpegDataUrl(
+      bitmap,
+      0,
+      0,
+      srcW,
+      srcH,
+      PHOTO_SOURCE_MAX_SIZE,
+      0.9,
+    );
     return {
-      dataUrl,
+      sourceDataUrl: drawn.dataUrl,
+      sourceWidth: drawn.width,
+      sourceHeight: drawn.height,
       mimeType: "image/jpeg",
       name: file.name || "photo.jpg",
-      width,
-      height,
-      bytes: dataUrlBytes(dataUrl),
     };
   } finally {
     if (bitmap && typeof bitmap.close === "function") bitmap.close();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
+}
+
+// 元画像から、トリミング範囲（nullなら全体）を長辺1000px・JPEGに仕上げる。
+async function renderFinalPhoto(photo, cropRect) {
+  const img = await loadImageElement(photo.sourceDataUrl);
+  const srcW = img.naturalWidth || photo.sourceWidth;
+  const srcH = img.naturalHeight || photo.sourceHeight;
+  const rect = cropRect
+    ? clampCropRect(cropRect, srcW, srcH, null)
+    : { x: 0, y: 0, w: 1, h: 1 };
+  const drawn = drawToJpegDataUrl(
+    img,
+    rect.x * srcW,
+    rect.y * srcH,
+    Math.max(1, rect.w * srcW),
+    Math.max(1, rect.h * srcH),
+    PHOTO_MAX_SIZE,
+    PHOTO_JPEG_QUALITY,
+  );
+  photo.dataUrl = drawn.dataUrl;
+  photo.width = drawn.width;
+  photo.height = drawn.height;
+  photo.bytes = dataUrlBytes(drawn.dataUrl);
+  photo.cropRect = cropRect ? rect : null;
+  return photo;
 }
 
 function setPhotoMsg(msg) {
@@ -3390,9 +4780,12 @@ function clearPendingPhoto() {
   pendingPhoto = null;
   const fileInput = $("f-photo-file");
   if (fileInput) fileInput.value = "";
+  updatePhotoPreview();
 }
 function updatePhotoPreview() {
-  const url = $("f-photo").value.trim();
+  const urlInput = $("f-photo");
+  if (!urlInput) return;
+  const url = urlInput.value.trim();
   const src = pendingPhoto ? pendingPhoto.dataUrl : url;
   const img = $("f-photo-preview");
   if (src) {
@@ -3405,30 +4798,212 @@ function updatePhotoPreview() {
   const removeBtn = $("f-photo-remove");
   if (removeBtn) removeBtn.hidden = !src;
 }
+function photoAttachedMessage(photo) {
+  let msg = `写真を付けました（約${formatBytes(photo.bytes)}）。`;
+  if (state.isMock && photo.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
+    msg += " 容量を圧迫する可能性があります。";
+  }
+  return msg;
+}
 
-// ファイル選択・貼り付けのどちらでも、縮小して選択済み写真にする。
+// ファイル選択・貼り付けのどちらでも、元画像を保持してトリミング画面を開く。
 // 読み込めなかった場合は、前に付けていた写真をそのまま残す。
+// トリミング画面でキャンセルした場合は、選択前の状態（前の写真・写真URL）に戻す。
 async function acceptPhotoFile(file) {
   if (!file) return false;
+  const previousState = {
+    pendingPhoto,
+    photoUrl: $("f-photo").value,
+    photoMsg: ($("f-photo-msg") || {}).textContent || "",
+  };
   setPhotoMsg("読み込み中…");
   try {
-    const photo = await resizeImageFile(file);
-    photo.uploadId = uid();
-    photo.uploadedUrl = "";
+    const source = await resizeImageFile(file);
+    const photo = {
+      ...source,
+      dataUrl: "",
+      width: 0,
+      height: 0,
+      bytes: 0,
+      cropRect: null,
+      uploadId: uid(),
+      uploadedUrl: "",
+      uploadPromise: null,
+      uploadError: null,
+    };
+    await renderFinalPhoto(photo, null);
     pendingPhoto = photo;
     $("f-photo").value = "";
     updatePhotoPreview();
-    let msg = `写真を付けました（約${formatBytes(photo.bytes)}）。`;
-    if (state.isMock && photo.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
-      msg += " 容量を圧迫する可能性があります。";
-    }
-    setPhotoMsg(msg);
+    setPhotoMsg(photoAttachedMessage(photo));
+    openPhotoCrop(previousState);
     return true;
   } catch (err) {
     updatePhotoPreview();
     setPhotoMsg("読み込めませんでした: " + err.message);
     return false;
   }
+}
+
+/* ---------- 写真トリミング画面 ---------- */
+let cropState = null; // { photo, rect, ratio, drag, previousState }
+function renderCropBox() {
+  if (!cropState) return;
+  const box = $("crop-box");
+  const { rect } = cropState;
+  box.style.left = rect.x * 100 + "%";
+  box.style.top = rect.y * 100 + "%";
+  box.style.width = rect.w * 100 + "%";
+  box.style.height = rect.h * 100 + "%";
+}
+function renderCropRatioButtons() {
+  document.querySelectorAll("[data-crop-ratio]").forEach((btn) => {
+    const on =
+      (btn.dataset.cropRatio === "4:3") === (cropState.ratio === CROP_RATIO_4_3);
+    btn.classList.toggle("is-on", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+function openPhotoCrop(previousState) {
+  if (!pendingPhoto || !pendingPhoto.sourceDataUrl) return;
+  const photo = pendingPhoto;
+  const ratio = CROP_RATIO_4_3;
+  cropState = {
+    photo,
+    previousState: previousState || null,
+    ratio,
+    rect: photo.cropRect
+      ? cropRectForRatio(
+          photo.cropRect,
+          photo.sourceWidth,
+          photo.sourceHeight,
+          ratio,
+        )
+      : initialCropRect(photo.sourceWidth, photo.sourceHeight, ratio),
+    drag: null,
+  };
+  const img = $("crop-image");
+  img.src = photo.sourceDataUrl;
+  renderCropRatioButtons();
+  renderCropBox();
+  $("photo-crop-modal").hidden = false;
+}
+function closePhotoCrop() {
+  $("photo-crop-modal").hidden = true;
+  cropState = null;
+  updateBackToTopVisibility();
+}
+// 「完了」で切り抜き範囲を適用して閉じたら、
+// 仕上がった写真の先行アップロードを始める（保存時の待ちを減らす）。
+function finishPhotoCrop() {
+  const photo = cropState && cropState.photo;
+  closePhotoCrop();
+  if (photo && pendingPhoto === photo) startPhotoPreUpload(photo);
+}
+// 「キャンセル」（Escキーも同じ）では写真の選択自体を取り消し、
+// 選択前の状態に戻す。前に写真・写真URLがあった場合はそれを復元する。
+function cancelPhotoCrop() {
+  const previousState = cropState && cropState.previousState;
+  closePhotoCrop();
+  if (!previousState) return;
+  pendingPhoto = previousState.pendingPhoto;
+  $("f-photo").value = previousState.photoUrl;
+  const fileInput = $("f-photo-file");
+  if (fileInput) fileInput.value = "";
+  updatePhotoPreview();
+  setPhotoMsg(previousState.photoMsg);
+}
+function cropPointFromEvent(e) {
+  const stage = $("crop-stage");
+  const bounds = stage.getBoundingClientRect();
+  return {
+    x: Math.min(1, Math.max(0, (e.clientX - bounds.left) / bounds.width)),
+    y: Math.min(1, Math.max(0, (e.clientY - bounds.top) / bounds.height)),
+  };
+}
+function bindPhotoCrop() {
+  const stage = $("crop-stage");
+  const box = $("crop-box");
+  if (!stage || !box) return;
+  box.addEventListener("pointerdown", (e) => {
+    if (!cropState) return;
+    e.preventDefault();
+    const handle =
+      e.target.dataset && e.target.dataset.cropHandle
+        ? e.target.dataset.cropHandle
+        : "";
+    cropState.drag = {
+      handle,
+      startPoint: cropPointFromEvent(e),
+      startRect: { ...cropState.rect },
+    };
+    box.setPointerCapture(e.pointerId);
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!cropState || !cropState.drag) return;
+    e.preventDefault();
+    const { photo, ratio, drag } = cropState;
+    const point = cropPointFromEvent(e);
+    cropState.rect = drag.handle
+      ? resizeCropRect(
+          drag.startRect,
+          drag.handle,
+          point,
+          photo.sourceWidth,
+          photo.sourceHeight,
+          ratio,
+        )
+      : moveCropRect(
+          drag.startRect,
+          point.x - drag.startPoint.x,
+          point.y - drag.startPoint.y,
+          photo.sourceWidth,
+          photo.sourceHeight,
+          ratio,
+        );
+    renderCropBox();
+  });
+  const endDrag = () => {
+    if (cropState) cropState.drag = null;
+  };
+  box.addEventListener("pointerup", endDrag);
+  box.addEventListener("pointercancel", endDrag);
+  document.querySelectorAll("[data-crop-ratio]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!cropState) return;
+      cropState.ratio =
+        btn.dataset.cropRatio === "4:3" ? CROP_RATIO_4_3 : null;
+      cropState.rect = cropRectForRatio(
+        cropState.rect,
+        cropState.photo.sourceWidth,
+        cropState.photo.sourceHeight,
+        cropState.ratio,
+      );
+      renderCropRatioButtons();
+      renderCropBox();
+    });
+  });
+  // 「完了」で切り抜き範囲を適用して閉じる。
+  $("crop-complete").addEventListener("click", async () => {
+    if (!cropState) return;
+    const { photo, rect } = cropState;
+    try {
+      await renderFinalPhoto(photo, rect);
+      // 切り抜いた写真としてアップロードする
+      photo.uploadId = uid();
+      photo.uploadedUrl = "";
+      photo.uploadPromise = null;
+      photo.uploadError = null;
+      if (pendingPhoto === photo) {
+        updatePhotoPreview();
+        setPhotoMsg(photoAttachedMessage(photo));
+      }
+    } catch (err) {
+      setPhotoMsg("切り抜けませんでした: " + err.message);
+    }
+    finishPhotoCrop();
+  });
+  $("crop-cancel").addEventListener("click", cancelPhotoCrop);
 }
 
 // 貼り付けイベントのデータから画像ファイルを取り出す。画像が無ければ null
@@ -3453,7 +5028,7 @@ function imageFileFromClipboardData(data) {
 async function pastePhotoFromClipboard() {
   if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
     setPhotoMsg(
-      "このブラウザでは貼り付けボタンが使えません。画像をコピーして長押し／Ctrl+Vで貼り付けてください。",
+      "このブラウザでは貼り付けボタンが使えません。画像をコピーして長押し／Ctrl+Vで貼り付けるか、写真を選んでください。",
     );
     return;
   }
@@ -3482,32 +5057,61 @@ async function pastePhotoFromClipboard() {
   }
 }
 
+function photoUploadPayload(photo) {
+  const base64 = String(photo.dataUrl || "").split(",")[1] || "";
+  if (!base64) throw new Error("写真データがありません");
+  if (!photo.uploadId) photo.uploadId = uid();
+  return {
+    base64,
+    mimeType: photo.mimeType || "image/jpeg",
+    fileName: photo.name || "photo.jpg",
+    // 同じuploadIdで再送すると、GAS側は同じ名前の既存ファイルを再利用する。
+    // 応答だけ失われた場合でもドライブの重複ファイルが増えにくい。
+    uploadId: photo.uploadId,
+  };
+}
+
 // 選んだ写真をGASへ送ってドライブに保存し、表示用URLを受け取る。
 // 失敗したら例外を投げ、呼び出し側でレシピ保存自体を止める。
+// 同じ写真への同時呼び出しは1つの通信にまとめる。
 async function apiUploadPhoto(photo, onRetry) {
   assertEnvWritable();
   // レシピ保存だけ失敗して保存し直す場合は、アップロード済みURLを再利用する。
   if (photo.uploadedUrl) return photo.uploadedUrl;
-  const base64 = String(photo.dataUrl || "").split(",")[1] || "";
-  if (!base64) throw new Error("写真データがありません");
-  if (!photo.uploadId) photo.uploadId = uid();
-  const res = await gasPostWithLockRetry(
-    "uploadPhoto",
-    {
-      base64,
-      mimeType: photo.mimeType || "image/jpeg",
-      fileName: photo.name || "photo.jpg",
-      // 同じuploadIdで再送すると、GAS側は同じ名前の既存ファイルを再利用する。
-      // 応答だけ失われた場合でもドライブの重複ファイルが増えにくい。
-      uploadId: photo.uploadId,
-    },
-    onRetry,
-    { timeoutMs: 90000 },
-  );
-  const url = res.photoUrl || res.url || "";
-  if (!url) throw new Error("写真のURLが取得できませんでした");
-  photo.uploadedUrl = url;
-  return url;
+  if (photo.uploadPromise) return photo.uploadPromise;
+  const promise = (async () => {
+    const res = await gasPostWithLockRetry(
+      "uploadPhoto",
+      photoUploadPayload(photo),
+      onRetry,
+      { timeoutMs: 90000 },
+    );
+    const url = res.photoUrl || res.url || "";
+    if (!url) throw new Error("写真のURLが取得できませんでした");
+    photo.uploadedUrl = url;
+    photo.uploadError = null;
+    return url;
+  })();
+  photo.uploadPromise = promise;
+  try {
+    return await promise;
+  } catch (err) {
+    photo.uploadError = err;
+    throw err;
+  } finally {
+    if (photo.uploadPromise === promise) photo.uploadPromise = null;
+  }
+}
+
+// 写真を選んだ時点でアップロードを始めておき、保存ボタンを押したときの
+// 待ちを減らす。失敗してもここでは止めず、保存時に再試行する。
+// 保存せず閉じた場合はドライブに未使用ファイルが残ることがある。
+function startPhotoPreUpload(photo) {
+  if (!photo || state.isMock || state.envMismatch || !state.gasUrl) return;
+  if (photo.uploadedUrl || photo.uploadPromise) return;
+  apiUploadPhoto(photo).catch(() => {
+    /* 保存時に再試行する */
+  });
 }
 
 /* ---------- 常備食品 ---------- */
@@ -4011,6 +5615,7 @@ async function openShopping(recipeId) {
     })
     .join("");
 
+  const defaultFolder = defaultShoppingFolder(folders) || folders[0] || null;
   body.innerHTML = `
     <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）<br><span class="muted">常備・代替・＋αは初期オフ。</span></p>
     ${state.envMismatch ? `<p class="env-warning">${esc(envMismatchMessage())}</p>` : ""}
@@ -4018,7 +5623,7 @@ async function openShopping(recipeId) {
     ${folderNote ? `<p class="muted">${esc(folderNote)}</p>` : ""}
     <label class="field">送り先
       <select id="shopping-folder">
-        ${folders.map((f) => `<option value="${esc(f.folderId)}">${esc(f.name)}</option>`).join("")}
+        ${folders.map((f) => `<option value="${esc(f.folderId)}"${defaultFolder && f.folderId === defaultFolder.folderId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
       </select>
     </label>
     <label class="field">レシピ名
@@ -4026,7 +5631,7 @@ async function openShopping(recipeId) {
     </label>
     <div>${itemsHtml || '<p class="muted">材料がありません。</p>'}</div>
     <div class="btn-row">
-      <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span id="shopping-send-label">${esc(shoppingSendButtonLabel(folders.length ? folders[0].name : ""))}</span></button>
+      <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span id="shopping-send-label">${esc(shoppingSendButtonLabel(defaultFolder ? defaultFolder.name : ""))}</span></button>
       <button class="btn" type="button" data-close="shopping"><i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル</button>
     </div>
     <div id="shopping-result"></div>
@@ -4190,6 +5795,10 @@ function bindCloseButtons(root) {
 function bindModalEscape() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if (!$("photo-crop-modal").hidden) {
+      cancelPhotoCrop();
+      return;
+    }
     if (!$("form-modal").hidden || !$("shopping-modal").hidden) return;
     if (!$("detail-modal").hidden) closeModal("detail");
   });
@@ -4302,6 +5911,7 @@ function bindBackToTop() {
 }
 function switchView(view) {
   clearAllNotices();
+  state.currentView = view;
   document
     .querySelectorAll(".tab")
     .forEach((t) => t.classList.toggle("is-active", t.dataset.view === view));
@@ -4312,20 +5922,39 @@ function switchView(view) {
     // 食品マスタタブを開くたび、カテゴリは全部閉じた状態から始める
     // （検索中は renderAliases 側で該当カテゴリが開く）。
     state.aliasOpenCategories = new Set();
-    renderAliases();
   }
+  renderCurrentView();
   updateBackToTopVisibility();
+}
+// 表示中のタブだけ描く。初回読み込みや保存のたびに、隠れている
+// カレンダー・食品マスタ・常備食品結果まで作り直すとスマホで重いため。
+// 隠れているタブは、開いたときに switchView から描き直す。
+function renderCurrentView() {
+  switch (state.currentView) {
+    case "calendar":
+      renderCalendar();
+      break;
+    case "pantry":
+      renderPantry();
+      renderPantryResults();
+      break;
+    case "aliases":
+      renderAliases();
+      break;
+    case "settings":
+      renderPantryFolderSetting();
+      break;
+    default:
+      renderAuthorDatalist();
+      renderFilterIngredients();
+      renderList();
+      break;
+  }
 }
 function renderAll() {
   renderEnvBadge();
   renderEnvWarning();
-  renderAuthorDatalist();
-  renderPantryFolderSetting();
-  renderPantry();
-  renderAliases();
-  renderList();
-  renderPantryResults();
-  renderCalendar();
+  renderCurrentView();
   refreshOpenDetail();
 }
 // 詳細画面を開いたまま常備食品などが変わっても、
@@ -4374,9 +6003,7 @@ function refreshOpenDetail() {
 // renderAll() は食品マスタ・カレンダー等まで作り直すため、
 // 追加・削除・切替のたびに使うとスマホで重く感じやすい。
 function renderPantryRelated() {
-  renderPantry();
-  renderPantryResults();
-  renderList();
+  renderCurrentView();
   refreshOpenDetail();
 }
 function renderPantry() {
@@ -4467,12 +6094,17 @@ function renderPantryLowMsg() {
       .map((item) => `「${item.name}」`)
       .join("・");
     const options = state.folderOptions || [];
+    // 補充先が未設定のときの選択プロンプトでは、「スーパー」があれば
+    // 最初から選ばれた状態にする（選択途中の値があればそちらを優先）。
+    const promptDefault = defaultShoppingFolder(options);
+    const promptSelectedId =
+      previousFolderId || (promptDefault ? promptDefault.folderId : "");
     html += `<div class="pantry-low-box status-msg">
       <p>${esc(names)}の補充先を選んでください。</p>
       <label class="field">補充先
         <select id="pantry-prompt-folder">
           <option value="">選んでください</option>
-          ${options.map((f) => `<option value="${esc(f.folderId)}">${esc(f.name)}</option>`).join("")}
+          ${options.map((f) => `<option value="${esc(f.folderId)}"${f.folderId === promptSelectedId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
         </select>
       </label>
       ${options.length ? "" : '<p class="muted">フォルダ取得中…</p>'}
@@ -4732,12 +6364,20 @@ async function addPantryItem() {
   ) {
     setInlineMessage(
       "pantry-msg",
-      `「${name}」は食品マスタにありません。先に食品マスタで登録してください。`,
+      `「${name}」は食品マスタにありません。カテゴリ・所属を選んで登録してください。`,
       "error",
     );
     updateIngredientSelectionState(input);
-    renderIngredientNameSuggestions(input, true);
-    input.focus({ preventScroll: true });
+    if (findFoodMasterItem(name, state.data.aliases)) {
+      renderIngredientNameSuggestions(input, true);
+      input.focus({ preventScroll: true });
+    } else {
+      closeIngredientNameSuggestions();
+      openFoodRegisterPanel(input, {
+        name,
+        category: guessFoodCategory(name),
+      });
+    }
     return;
   }
   const canonical = input.dataset.foodCanonical || name;
@@ -4761,7 +6401,7 @@ async function addPantryItem() {
   clearIngredientSelection(input);
   setInlineMessage("pantry-msg", `「${name}」を登録中…`, "progress");
   renderPantryRelated();
-  input.focus();
+  input.focus({ preventScroll: true });
   try {
     await apiSavePantry(name);
     setInlineMessage("pantry-msg", `「${name}」を登録しました。`);
@@ -4776,7 +6416,7 @@ async function addPantryItem() {
       `「${name}」を登録できませんでした。` + friendlyErrorMessage(err),
       "error",
     );
-    input.focus();
+    input.focus({ preventScroll: true });
   } finally {
     state.pantryLowPending.delete(key);
     renderPantryRelated();
@@ -5001,6 +6641,15 @@ function bindAliasParentInput() {
   }
   input.addEventListener("focus", () => renderAliasParentSuggestions());
   input.addEventListener("click", () => renderAliasParentSuggestions());
+  // カーソルを当てただけでも候補を出す（カテゴリ選択直後には出さない）。
+  // フォーカスしていない状態で候補ごと離れたら閉じる。
+  input.addEventListener("mouseenter", () => renderAliasParentSuggestions());
+  const combo = input.closest(".alias-parent-combo");
+  if (combo) {
+    combo.addEventListener("mouseleave", () => {
+      if (document.activeElement !== input) closeAliasParentSuggestions();
+    });
+  }
   input.addEventListener("input", () => {
     state.aliasParentActiveIndex = -1;
     renderAliasParentSuggestions(true);
@@ -5078,7 +6727,8 @@ function renderAliases() {
     );
     const visibleKeys = new Set();
     rows.forEach((row) => {
-      const haystacks = [...aliasRowNames(row), aliasEffectiveCategory(row, rows)];
+      // 食品マスタ検索も食品名・カテゴリだけを対象にする（旧別名は拾わない）
+      const haystacks = [row.canonical, aliasEffectiveCategory(row, rows)];
       if (!haystacks.some((h) => normalizeName(h).includes(query))) return;
       // 該当項目と、その祖先・子孫を表示する
       visibleKeys.add(normalizeName(row.canonical));
@@ -5359,15 +7009,19 @@ function renderPantryFolderSetting() {
       name: settings.pantryFolderName || currentId,
     });
   }
+  // 補充先が未設定の場合は、「スーパー」があれば初期選択にする
+  // （保存するまでは未設定のままで、設定済みの補充先は変えない）。
+  const defaultFolder = currentId ? null : defaultShoppingFolder(options);
+  const selectedId = currentId || (defaultFolder ? defaultFolder.folderId : "");
   select.innerHTML =
     '<option value="">未設定</option>' +
     options
       .map(
         (f) =>
-          `<option value="${esc(f.folderId)}"${f.folderId === currentId ? " selected" : ""}>${esc(f.name)}</option>`,
+          `<option value="${esc(f.folderId)}"${f.folderId === selectedId ? " selected" : ""}>${esc(f.name)}</option>`,
       )
       .join("");
-  select.value = currentId;
+  select.value = selectedId;
 }
 
 /* ---------- Enterキーによる暗黙送信の防止 ---------- */
@@ -5417,6 +7071,7 @@ function init() {
   ).join("");
   $("f-servings").addEventListener("change", updateServingsLegend);
   renderFilterTags();
+  renderFilterIngredients();
   renderSettings();
   bindCloseButtons(document);
   bindModalEscape();
@@ -5455,8 +7110,9 @@ function init() {
   $("alias-form").addEventListener("submit", submitAliasForm);
   $("alias-category").addEventListener("change", () => {
     state.aliasParentActiveIndex = -1;
-    $("alias-parent").focus();
-    renderAliasParentSuggestions(true);
+    // カテゴリを選んだだけでは所属欄へ移らず、候補も出さない。
+    // 所属欄にカーソルを当てる／タップ／フォーカスしたときに初めて候補を表示する。
+    closeAliasParentSuggestions();
   });
   $("alias-name-input").addEventListener("keydown", (e) => {
     if (e.isComposing) return;
@@ -5470,6 +7126,7 @@ function init() {
     clearInlineMessage("alias-msg");
   });
   bindAliasParentInput();
+  bindFoodRegisterPanels();
   bindIngredientNameSuggestions();
   $("alias-search").addEventListener("input", renderAliases);
   $("alias-delete-all").addEventListener("click", deleteAllAliases);
@@ -5492,12 +7149,13 @@ function init() {
   }
 
   document.querySelectorAll("[data-add-row]").forEach((el) => {
-    el.addEventListener("click", () => {
-      // 追加ボタンにフォーカスが残ると、行が増えてボタンが下へ動いた分
-      // ブラウザが追従してスクロールすることがあるため外しておく
-      el.blur();
+    // click時点で位置を記録しても、フォーカス移動・キーボード開閉による
+    // スクロールが先に起きていて間に合わないため、pointerdownで記録し
+    // フォーカス自体を移さない（bindFormActionButton）。
+    bindFormActionButton(el, (snapshot) => {
       addIngredientRow(el.dataset.addRow, null, null, {
         preserveScroll: true,
+        scrollSnapshot: snapshot,
       });
     });
   });
@@ -5515,6 +7173,7 @@ function init() {
     await acceptPhotoFile(file);
   });
   $("f-photo-paste").addEventListener("click", pastePhotoFromClipboard);
+  bindPhotoCrop();
   // フォームを開いている間の貼り付け（Ctrl+V／長押し貼り付け）で、
   // 画像が含まれていれば写真として取り込む。テキストだけの貼り付けは邪魔しない。
   document.addEventListener("paste", async (e) => {
@@ -5568,8 +7227,21 @@ function init() {
     if (selectionProblem) {
       alert(selectionProblem.error);
       if (selectionProblem.input) {
-        selectionProblem.input.focus({ preventScroll: false });
-        renderIngredientNameSuggestions(selectionProblem.input, true);
+        const problemInput = selectionProblem.input;
+        const problemName = problemInput.value.trim();
+        if (
+          problemName &&
+          !findFoodMasterItem(problemName, state.data.aliases)
+        ) {
+          closeIngredientNameSuggestions();
+          openFoodRegisterPanel(problemInput, {
+            name: problemName,
+            category: guessFoodCategory(problemName),
+          });
+        } else {
+          problemInput.focus({ preventScroll: true });
+          renderIngredientNameSuggestions(problemInput, true);
+        }
       }
       return;
     }
@@ -5581,31 +7253,53 @@ function init() {
     const submitBtn = $("f-submit");
     if (submitBtn && submitBtn.disabled) return;
     if (submitBtn) submitBtn.disabled = true;
+    const photoToSave = pendingPhoto;
     showBusy(
-      pendingPhoto && !state.isMock ? "写真をアップロード中…" : "保存中…",
+      photoToSave && !state.isMock && !photoToSave.uploadedUrl
+        ? "写真をアップロード中…"
+        : "保存中…",
     );
     try {
       // 環境の取り違え時は、写真アップロードも含めて保存を止める
       assertEnvWritable();
-      if (pendingPhoto) {
-        if (state.isMock) {
-          // モックでは縮小済みdataURLをそのまま保存して見た目確認できるようにする
-          if (pendingPhoto.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
-            setPhotoMsg(
-              `写真が大きいため（約${formatBytes(pendingPhoto.bytes)}）、容量を圧迫する可能性があります。`,
-            );
-          }
-          recipe.photoUrl = pendingPhoto.dataUrl;
-        } else {
-          setPhotoMsg("アップロード中…");
-          // アップロードに失敗したら例外で止まり、レシピは保存されない
-          recipe.photoUrl = await apiUploadPhoto(pendingPhoto, () =>
-            updateBusy("写真をアップロード中…（再試行中）"),
+      if (photoToSave && state.isMock) {
+        // モックでは縮小済みdataURLをそのまま保存して見た目確認できるようにする
+        if (photoToSave.dataUrl.length > PHOTO_MOCK_WARN_CHARS) {
+          setPhotoMsg(
+            `写真が大きいため（約${formatBytes(photoToSave.bytes)}）、容量を圧迫する可能性があります。`,
           );
-          updateBusy("保存中…");
         }
+        recipe.photoUrl = photoToSave.dataUrl;
+        await apiSaveRecipe(recipe, () =>
+          updateBusy("保存中…（再試行中）"),
+        );
+      } else if (photoToSave && photoToSave.uploadedUrl) {
+        // 先行アップロード済みなら保存だけ送る
+        recipe.photoUrl = photoToSave.uploadedUrl;
+        await apiSaveRecipe(recipe, () =>
+          updateBusy("保存中…（再試行中）"),
+        );
+      } else if (photoToSave && photoToSave.uploadPromise) {
+        // 先行アップロードの完了を待ってから保存する
+        setPhotoMsg("アップロード中…");
+        recipe.photoUrl = await apiUploadPhoto(photoToSave, () =>
+          updateBusy("写真をアップロード中…（再試行中）"),
+        );
+        updateBusy("保存中…");
+        await apiSaveRecipe(recipe, () =>
+          updateBusy("保存中…（再試行中）"),
+        );
+      } else if (photoToSave) {
+        // まだアップロードしていない場合は、保存と1往復で行う
+        setPhotoMsg("アップロード中…");
+        await apiSaveRecipeWithPhoto(recipe, photoToSave, () =>
+          updateBusy("保存中…（再試行中）"),
+        );
+      } else {
+        await apiSaveRecipe(recipe, () =>
+          updateBusy("保存中…（再試行中）"),
+        );
       }
-      await apiSaveRecipe(recipe, () => updateBusy("保存中…（再試行中）"));
       clearPendingPhoto();
       setPhotoMsg("");
       closeModal("form");
@@ -5674,7 +7368,7 @@ function init() {
   $("pantry-folder-load").addEventListener("click", async () => {
     setInlineMessage("pantry-folder-msg", "取得中…", "progress");
     try {
-      const folders = await loadShoppingFolders();
+      const folders = await loadShoppingFolders(true);
       renderPantryFolderSetting();
       setInlineMessage(
         "pantry-folder-msg",
@@ -5771,7 +7465,12 @@ if (typeof module !== "undefined" && module.exports) {
     aliasParentCandidates,
     aliasNameCandidates,
     foodMasterCandidates,
+    recipeMatchesIngredientFilters,
+    filterRecipesByIngredients,
     findFoodMasterItem,
+    findKnownFoodMasterItem,
+    foodMasterRegisterCandidate,
+    appendFoodMasterRow,
     isFoodMasterName,
     validateIngredientSelections,
     ingredientNoteHtml,
@@ -5800,6 +7499,7 @@ if (typeof module !== "undefined" && module.exports) {
     checkProdMock,
     isPrivateIpHost,
     isTestFolderName,
+    defaultShoppingFolder,
     weekStartOf,
     addDays,
     weekTitle,
@@ -5815,6 +7515,12 @@ if (typeof module !== "undefined" && module.exports) {
     applyPantryLocal,
     applyDeletePantryLocal,
     dataUrlBytes,
+    initialCropRect,
+    clampCropRect,
+    moveCropRect,
+    resizeCropRect,
+    cropRectForRatio,
+    gasPostWithLockRetry,
     friendlyErrorMessage,
     isRetryableCommunicationError,
     isLockConflictError,
