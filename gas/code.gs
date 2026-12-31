@@ -1148,9 +1148,27 @@ function shoppingRequest_(action, payload) {
   };
 }
 function parseShoppingResponse_(res) {
-  var data = JSON.parse(res.getContentText());
+  var status = res.getResponseCode();
+  var text = res.getContentText();
+  var data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new Error(
+      "shopping-memo側の応答を読み取れませんでした（HTTP " + status + "）",
+    );
+  }
+  if (status < 200 || status >= 300)
+    throw new Error("shopping-memo側エラー（HTTP " + status + "）");
   if (data && data.error)
     throw new Error("shopping-memo側エラー: " + data.error);
+  // error欄が無くても ok:false / success:false は失敗として扱う
+  // （成功扱いにすると、送れていないのに「送信しました」と出てしまう）。
+  if (data && (data.ok === false || data.success === false))
+    throw new Error(
+      "shopping-memo側エラー: " +
+        (data.message || data.reason || "送信できませんでした"),
+    );
   return data;
 }
 function shoppingPost_(action, payload) {
@@ -1284,7 +1302,26 @@ function createShoppingMemoItems_(folderId, entries) {
   var itemResults = shoppingPostAll_(itemRequests);
   var itemErrorByIndex = {};
   itemResults.forEach(function (result, i) {
-    if (result.error) itemErrorByIndex[itemEntryIndexes[i]] = result.error;
+    var entryIndex = itemEntryIndexes[i];
+    if (result.error) {
+      itemErrorByIndex[entryIndex] = result.error;
+      return;
+    }
+    // 応答にアイテム一覧が含まれる場合は、保存されたアイテムが
+    // 実際にあるかまで確認する（無いのに成功扱いにしない）。
+    var data = result.data || {};
+    if (Array.isArray(data.items)) {
+      var saved = data.items.some(function (item) {
+        return (
+          String(item.memoId || "") === String(memoIds[entryIndex]) &&
+          String(item.itemName || item.name || "") ===
+            entries[entryIndex].itemName
+        );
+      });
+      if (!saved && !data.createdItemId && !(data.item && data.item.itemId))
+        itemErrorByIndex[entryIndex] =
+          "shopping-memo側に保存されたアイテムが確認できませんでした";
+    }
   });
 
   var errors = [];
