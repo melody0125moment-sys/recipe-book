@@ -5630,14 +5630,14 @@ async function openShopping(recipeId) {
       <input id="shopping-title" type="text" value="${esc(recipe.title)}">
     </label>
     <div>${itemsHtml || '<p class="muted">材料がありません。</p>'}</div>
+    <div id="shopping-result" aria-live="polite"></div>
     <div class="btn-row">
       <button class="btn btn-primary" type="button" id="shopping-send"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span id="shopping-send-label">${esc(shoppingSendButtonLabel(defaultFolder ? defaultFolder.name : ""))}</span></button>
       <button class="btn" type="button" data-close="shopping"><i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル</button>
     </div>
-    <div id="shopping-result"></div>
   `;
   bindCloseButtons(body);
-  $("shopping-send").addEventListener("click", () => sendShopping(false));
+  $("shopping-send").addEventListener("click", () => sendShopping());
   const folderSelect = $("shopping-folder");
   if (folderSelect) {
     folderSelect.addEventListener("change", () => {
@@ -5652,15 +5652,28 @@ async function openShopping(recipeId) {
   }
 }
 
-async function sendShopping(force) {
+// 送信結果はモーダル下部にありスクロール位置次第で見えないため、
+// 結果欄へスクロールして画面上部の通知にも出す。
+function setShoppingResult(html, statusMsg, type) {
+  const result = $("shopping-result");
+  if (result) {
+    result.innerHTML = html;
+    result.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
+  }
+  if (statusMsg) showStatus(statusMsg, type || "success");
+}
+
+async function sendShopping() {
   const recipe = recipeById(state.shoppingRecipeId);
   if (!recipe) return;
   try {
     assertEnvWritable();
   } catch (err) {
-    const result = $("shopping-result");
-    if (result)
-      result.innerHTML = `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`;
+    setShoppingResult(
+      `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`,
+      `送信エラー: ${err.message}`,
+      "error",
+    );
     return;
   }
   const ingredients = recipe.ingredients || [];
@@ -5716,11 +5729,9 @@ async function sendShopping(force) {
         : "",
     title: $("shopping-title").value.trim() || recipe.title,
     items,
-    force: !!force,
   };
-  const result = $("shopping-result");
   if (!items.length) {
-    result.innerHTML = '<p class="muted">材料を選んでください。</p>';
+    setShoppingResult('<p class="muted">材料を選んでください。</p>');
     return;
   }
 
@@ -5732,7 +5743,7 @@ async function sendShopping(force) {
     state.env === "dev" &&
     !isTestFolderName(payload.folderName);
   if (state.isMock || devGuard) {
-    result.innerHTML = `${
+    setShoppingResult(`${
       devGuard
         ? `<p class="status-msg">開発では「テスト」フォルダのみ送信可。プレビューを表示します。</p>`
         : ""
@@ -5745,29 +5756,36 @@ async function sendShopping(force) {
                 `・${i.itemName}（${shoppingKindLabel(i.kind, i.subForName)}・${i.priority}）`,
             )
             .join("\n"),
-      )}</pre>`;
+      )}</pre>`);
     return;
   }
-  result.innerHTML = '<p class="muted">送信中…</p>';
+  setShoppingResult('<p class="muted">送信中…</p>');
   const sendBtn = $("shopping-send");
   if (sendBtn) sendBtn.disabled = true;
   showBusy("送信中…");
   try {
     const res = await gasPost("sendToShopping", payload);
-    if (res.duplicate) {
-      result.innerHTML = `<p class="status-msg">既に送信済みです。</p>
-        <div class="btn-row"><button class="btn btn-primary" type="button" id="shopping-force"><i class="fa-solid fa-plus" aria-hidden="true"></i>新しく作る</button></div>`;
-      $("shopping-force").addEventListener("click", () => sendShopping(true));
-      return;
-    }
     if (res.preview) {
-      result.innerHTML =
-        '<p class="status-msg">開発環境のため未送信です。「テスト」フォルダを選んでください。</p>';
+      setShoppingResult(
+        '<p class="status-msg">開発環境のため未送信です。「テスト」フォルダを選んでください。</p>',
+        "未送信です。「テスト」フォルダを選んでください",
+        "error",
+      );
       return;
     }
-    result.innerHTML = `<p class="status-msg">送信しました（${esc(res.itemCount != null ? res.itemCount : items.length)}件）。</p>`;
+    if (res.ok === false)
+      throw new Error(res.message || "shopping-memo側で送信できませんでした");
+    const count = res.itemCount != null ? res.itemCount : items.length;
+    setShoppingResult(
+      `<p class="status-msg">「${esc(payload.folderName)}」へ送信しました（${esc(count)}件）。</p>`,
+      `「${payload.folderName}」へ送信しました（${count}件）`,
+    );
   } catch (err) {
-    result.innerHTML = `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`;
+    setShoppingResult(
+      `<p class="status-msg">送信エラー: ${esc(err.message)}</p>`,
+      `送信エラー: ${err.message}`,
+      "error",
+    );
   } finally {
     hideBusy();
     if (sendBtn) sendBtn.disabled = false;
@@ -6233,8 +6251,6 @@ async function sendPantryLowWithFeedback(name, options) {
           ? `プレビュー（未送信）: 開発では「テスト」フォルダのみ送信可。`
           : `プレビュー（未送信）: 「${settings.pantryFolderName || res.folderName || "(未選択)"}」へ「${name}」を入れます。`,
       );
-    } else if (res.alreadyExists) {
-      setPantryLowMsg(`「${name}」は補充リストにあります。`);
     } else {
       setPantryLowMsg(`「${name}」を補充リストに入れました。`);
     }
@@ -6273,9 +6289,7 @@ async function sendPantryLowItemsWithFeedback(items) {
   if (sent.length > 1) {
     const names = sent.map((r) => `「${r.item.name}」`).join("・");
     setPantryLowMsg(
-      sent.every((r) => r.res.alreadyExists)
-        ? `${names}は補充リストにあります。`
-        : `${names}を補充リストに入れました。`,
+      `${names}を補充リストに入れました。`,
     );
   }
   renderPantry();

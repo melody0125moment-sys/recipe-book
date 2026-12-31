@@ -1148,9 +1148,27 @@ function shoppingRequest_(action, payload) {
   };
 }
 function parseShoppingResponse_(res) {
-  var data = JSON.parse(res.getContentText());
+  var status = res.getResponseCode();
+  var text = res.getContentText();
+  var data;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new Error(
+      "shopping-memo側の応答を読み取れませんでした（HTTP " + status + "）",
+    );
+  }
+  if (status < 200 || status >= 300)
+    throw new Error("shopping-memo側エラー（HTTP " + status + "）");
   if (data && data.error)
     throw new Error("shopping-memo側エラー: " + data.error);
+  // error欄が無くても ok:false / success:false は失敗として扱う
+  // （成功扱いにすると、送れていないのに「送信しました」と出てしまう）。
+  if (data && (data.ok === false || data.success === false))
+    throw new Error(
+      "shopping-memo側エラー: " +
+        (data.message || data.reason || "送信できませんでした"),
+    );
   return data;
 }
 function shoppingPost_(action, payload) {
@@ -1284,7 +1302,26 @@ function createShoppingMemoItems_(folderId, entries) {
   var itemResults = shoppingPostAll_(itemRequests);
   var itemErrorByIndex = {};
   itemResults.forEach(function (result, i) {
-    if (result.error) itemErrorByIndex[itemEntryIndexes[i]] = result.error;
+    var entryIndex = itemEntryIndexes[i];
+    if (result.error) {
+      itemErrorByIndex[entryIndex] = result.error;
+      return;
+    }
+    // 応答にアイテム一覧が含まれる場合は、保存されたアイテムが
+    // 実際にあるかまで確認する（無いのに成功扱いにしない）。
+    var data = result.data || {};
+    if (Array.isArray(data.items)) {
+      var saved = data.items.some(function (item) {
+        return (
+          String(item.memoId || "") === String(memoIds[entryIndex]) &&
+          String(item.itemName || item.name || "") ===
+            entries[entryIndex].itemName
+        );
+      });
+      if (!saved && !data.createdItemId && !(data.item && data.item.itemId))
+        itemErrorByIndex[entryIndex] =
+          "shopping-memo側に保存されたアイテムが確認できませんでした";
+    }
   });
 
   var errors = [];
@@ -1341,21 +1378,6 @@ function sendToShopping_(payload) {
   // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）
   assertShoppingSendAllowed_(payload.folderName);
 
-  // 同じレシピの材料が既に送られていないか確認する
-  // （新形式: noteに「レシピ：タイトル」、旧形式: レシピ名のメモ自体）
-  if (!payload.force) {
-    var data = shoppingGet_();
-    var notePrefix = "レシピ：" + title;
-    var exists = (data.memos || []).some(function (m) {
-      if (String(m.folderId || "") !== String(payload.folderId)) return false;
-      return (
-        String(m.note || "").indexOf(notePrefix) === 0 ||
-        String(m.title || "") === title
-      );
-    });
-    if (exists) return { ok: false, duplicate: true, title: title };
-  }
-
   var memoIds = createShoppingMemoItems_(
     payload.folderId,
     items.map(function (item) {
@@ -1374,7 +1396,7 @@ function sendToShopping_(payload) {
 
 /* ---------- 常備食品「なくなりそう」の補充送信 ---------- */
 // 補充先フォルダへ、表示名そのままのメモ＋アイテムを1件作る（重要度：高）。
-// 同じ材料が既に送られていれば重複追加しない。
+// 重複判定はしない（毎回そのまま送る）。
 // 「十分」に戻したときにメモ側のアイテムを消す処理は無い（買い物メモ側でチェックする運用）。
 function sendPantryLow_(payload) {
   var name = String(payload.name || "").trim();
@@ -1391,51 +1413,6 @@ function sendPantryLow_(payload) {
   // 開発環境ではテストフォルダ宛てだけ実送信を許可する（二重ガードのGAS側）。
   // 判定は payload の folderName で行う（設定値へのフォールバックでは判定しない）。
   assertShoppingSendAllowed_(payload.folderName);
-
-  var data = shoppingGet_(true);
-  var memos = data.memos || [];
-  // 材料名のメモ（noteが「常備食品の補充」。改名前の「常備材料の補充」も重複とみなす）
-  var exists = memos.some(function (m) {
-    var memoNote = String(m.note || "");
-    return (
-      String(m.folderId || "") === folderId &&
-      String(m.title || "") === name &&
-      (memoNote.indexOf(note) === 0 ||
-        memoNote.indexOf("常備材料の補充") === 0)
-    );
-  });
-  // 旧形式: 「常備材料」メモの中に同じアイテムがある場合も重複とみなす
-  if (!exists) {
-    var legacyMemoIds = memos
-      .filter(function (m) {
-        var title = String(m.title || "");
-        return (
-          String(m.folderId || "") === folderId &&
-          (title === "常備材料" || title === "常備食品")
-        );
-      })
-      .map(function (m) {
-        return String(m.memoId || m.id || "");
-      });
-    exists = (data.items || []).some(function (item) {
-      var itemName = String(item.itemName || item.name || "").trim();
-      return (
-        legacyMemoIds.indexOf(String(item.memoId || "")) >= 0 &&
-        itemName === name
-      );
-    });
-  }
-  if (exists) {
-    return {
-      ok: true,
-      alreadyExists: true,
-      title: name,
-      folderId: folderId,
-      folderName: folderName,
-      itemName: name,
-      priority: "高",
-    };
-  }
 
   var memoId = createShoppingMemoItem_(folderId, name, note, "高", note);
   return {
