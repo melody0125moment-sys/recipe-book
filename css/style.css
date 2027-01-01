@@ -1556,6 +1556,10 @@ pre.preview {
   min-width: 100%;
   max-height: 16rem;
   overflow-y: auto;
+  /* 候補リストの中だけをスクロールさせ、モーダルやページへ伝播させない */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #fff;

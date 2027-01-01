@@ -40,6 +40,7 @@ const RECIPE_TAGS = [
   "作り置き",
   "お弁当",
   "小腹満たし",
+  "おつまみ",
   "節約",
 ];
 // 旧タグ名は、新しいタグ名として表示・絞り込みする。
@@ -1565,7 +1566,9 @@ function applyRecipeLocal(recipe, res) {
   };
   const idx = state.data.recipes.findIndex((x) => x.id === saved.id);
   if (idx >= 0) state.data.recipes[idx] = saved;
-  else state.data.recipes.unshift(saved);
+  // 新規は末尾へ足す。state.data.recipes の並びはシートの行順
+  // （＝登録順）として扱い、並び順の同点判定に使うため。
+  else state.data.recipes.push(saved);
   return saved;
 }
 function applyDeleteRecipeLocal(id) {
@@ -2390,6 +2393,20 @@ function filterRecipesByIngredients(recipes, selectedNames) {
   );
 }
 
+// 登録順の比較。createdAt は日付のみ（yyyy-MM-dd）なので、
+// 同日に登録したレシピは同点になる。その場合はシートの行順
+// （orderIndex、末尾ほど後に登録）で並べる。
+// direction: 1=古い順、-1=新しい順。
+function compareRecipesByRegistration(a, b, orderIndex, direction) {
+  const byDate = String(a.createdAt || "").localeCompare(
+    String(b.createdAt || ""),
+  );
+  if (byDate !== 0) return byDate * direction;
+  const ia = orderIndex && orderIndex.has(a.id) ? orderIndex.get(a.id) : 0;
+  const ib = orderIndex && orderIndex.has(b.id) ? orderIndex.get(b.id) : 0;
+  return (ia - ib) * direction;
+}
+
 function filteredRecipes() {
   const query = $("search-input").value.trim();
   const type = $("filter-type").value;
@@ -2414,24 +2431,27 @@ function filteredRecipes() {
     }
     return true;
   });
+  // state.data.recipes はシートの行順（登録順）。同点判定に使う。
+  const orderIndex = new Map(
+    state.data.recipes.map((r, i) => [r.id, i]),
+  );
   if (sort === "time") {
     list.sort(
-      (a, b) => (Number(a.timeMin) || 9999) - (Number(b.timeMin) || 9999),
+      (a, b) =>
+        (Number(a.timeMin) || 9999) - (Number(b.timeMin) || 9999) ||
+        compareRecipesByRegistration(a, b, orderIndex, -1),
     );
   } else if (sort === "old") {
-    list.sort((a, b) =>
-      String(a.createdAt || "").localeCompare(String(b.createdAt || "")),
-    );
+    list.sort((a, b) => compareRecipesByRegistration(a, b, orderIndex, 1));
   } else if (sort === "old-cooked") {
-    list.sort((a, b) =>
-      (cookedStats(a.id).last || "0000-00-00").localeCompare(
-        cookedStats(b.id).last || "0000-00-00",
-      ),
+    list.sort(
+      (a, b) =>
+        (cookedStats(a.id).last || "0000-00-00").localeCompare(
+          cookedStats(b.id).last || "0000-00-00",
+        ) || compareRecipesByRegistration(a, b, orderIndex, -1),
     );
   } else {
-    list.sort((a, b) =>
-      String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
-    );
+    list.sort((a, b) => compareRecipesByRegistration(a, b, orderIndex, -1));
   }
   return list;
 }
@@ -3173,6 +3193,7 @@ function closeFoodRegisterParentSuggestions(panelState) {
     panelState.parentBox.classList.remove("is-closing");
     panelState.parentBox.hidden = true;
     panelState.parentBox.innerHTML = "";
+    panelState.parentBox.style.maxHeight = "";
   }
   if (panelState.parentInput) {
     panelState.parentInput.setAttribute("aria-expanded", "false");
@@ -3254,6 +3275,7 @@ function renderFoodRegisterParentSuggestions(panelState, force = false) {
   if (!candidates.length) {
     panelState.parentBox.hidden = true;
     panelState.parentBox.innerHTML = "";
+    panelState.parentBox.style.maxHeight = "";
     panelState.parentInput.setAttribute("aria-expanded", "false");
     panelState.parentInput.removeAttribute("aria-activedescendant");
     return;
@@ -3301,6 +3323,11 @@ function renderFoodRegisterParentSuggestions(panelState, force = false) {
         setFoodRegisterParentActiveIndex(panelState, idx),
       );
     });
+  ensureSuggestionBoxVisible(panelState.parentInput, panelState.parentBox);
+  scheduleSuggestionVisibilityChecks(
+    panelState.parentInput,
+    panelState.parentBox,
+  );
 }
 function setFoodRegisterPanelDisabled(panelState, disabled) {
   [
@@ -4053,6 +4080,7 @@ function closeIngredientNameSuggestions() {
       box.classList.remove("is-closing");
       box.hidden = true;
       box.innerHTML = "";
+      box.style.maxHeight = "";
     });
   document.querySelectorAll(".ingredient-name-input").forEach((input) => {
     input.setAttribute("aria-expanded", "false");
@@ -4196,6 +4224,12 @@ function renderIngredientNameSuggestions(input, force = false) {
       : "";
     input.setAttribute("aria-expanded", hasQuery ? "true" : "false");
     input.removeAttribute("aria-activedescendant");
+    if (hasQuery) {
+      ensureSuggestionBoxVisible(input, box);
+      scheduleSuggestionVisibilityChecks(input, box);
+    } else {
+      box.style.maxHeight = "";
+    }
     return;
   }
   box.innerHTML = ingredientNameSuggestionItems
@@ -4246,6 +4280,8 @@ function renderIngredientNameSuggestions(input, force = false) {
       setIngredientNameActiveIndex(idx),
     );
   });
+  ensureSuggestionBoxVisible(input, box);
+  scheduleSuggestionVisibilityChecks(input, box);
 }
 // 材料名・常備食品の入力開始（フォーカス・候補表示）と終了
 // （候補選択・フォーカス外れ）で、モーダルやページが勝手に
@@ -4270,6 +4306,20 @@ function captureIngredientInputScroll(input) {
 }
 function restoreIngredientInputScroll(snapshot) {
   if (!snapshot) return;
+  // 候補が開いている間は、操作前の位置へ戻すより候補が見える位置を優先する。
+  // （キーボードが開いて表示領域が狭くなった場合も、戻す処理のタイミングで
+  // 入力欄を上へ寄せ直すため、スクロール保持と競合しない）
+  if (
+    snapshot.input &&
+    typeof document !== "undefined" &&
+    document.activeElement === snapshot.input
+  ) {
+    const box = openSuggestionBoxForInput(snapshot.input);
+    if (box) {
+      ensureSuggestionBoxVisible(snapshot.input, box);
+      return;
+    }
+  }
   if (snapshot.sheet && snapshot.sheet.isConnected)
     snapshot.sheet.scrollTop = snapshot.sheetTop;
   if (
@@ -4347,6 +4397,175 @@ function withIngredientInputScrollPreserved(input, fn) {
   restoreIngredientInputScroll(snapshot);
   requestAnimationFrame(() => restoreIngredientInputScroll(snapshot));
   return result;
+}
+
+/* ---------- 候補リストをキーボードの上に見せる ---------- */
+// スマホでは候補が入力欄の下に出るため、画面下部の入力欄では
+// キーボードに被って押せなくなる。候補を上に出すのではなく、
+// 入力欄が画面上部寄りに来るようモーダル内（常備食品・食品マスタでは
+// ページ）をスクロールし、候補がキーボードの上に見えるようにする。
+// 見える範囲は visualViewport で判定する（iOS Safariはキーボードが
+// 開いてもレイアウト側の高さが変わらず、visualViewportだけが狭くなる）。
+// 入力欄がフォーカスされているときだけ動かす（ホバーで開いた候補では
+// ページを勝手にスクロールさせない）。
+function suggestionScrollPlan({
+  inputTop,
+  inputBottom,
+  boxHeight,
+  visibleTop,
+  visibleBottom,
+}) {
+  const gap = 4;
+  const margin = 8;
+  const overflow = inputBottom + gap + boxHeight - visibleBottom;
+  if (overflow <= 0) return { delta: 0, maxHeight: null };
+  // 入力欄の上端が見える範囲の上端＋余白に来るまでがスクロール上限。
+  // それでも候補がはみ出す場合は、候補の高さを見える範囲に収めて
+  // 候補リストの中だけをスクロールできるようにする。
+  const delta = Math.min(
+    overflow,
+    Math.max(0, inputTop - (visibleTop + margin)),
+  );
+  const available = visibleBottom - (inputBottom - delta + gap);
+  return {
+    delta: Math.ceil(delta),
+    maxHeight:
+      overflow - delta > 0 ? Math.max(44, Math.floor(available)) : null,
+  };
+}
+function openSuggestionBoxForInput(input) {
+  if (!input || !input.closest) return null;
+  const combo = input.closest(
+    ".ingredient-name-combo, .alias-parent-combo",
+  );
+  if (!combo || combo.querySelector("input") !== input) return null;
+  const box = combo.querySelector(
+    ".ingredient-name-suggestions, .alias-parent-suggestions",
+  );
+  return box && !box.hidden && !box.classList.contains("is-closing")
+    ? box
+    : null;
+}
+function suggestionVisibleBounds(input) {
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
+  let top = vv ? vv.offsetTop : 0;
+  let bottom = top + (vv ? vv.height : window.innerHeight || 0);
+  const sheet = input.closest ? input.closest(".modal-sheet") : null;
+  if (sheet) {
+    const rect = sheet.getBoundingClientRect();
+    top = Math.max(top, rect.top);
+    bottom = Math.min(bottom, rect.bottom);
+  } else {
+    // ページ側では固定ヘッダーの下が見える範囲になる
+    const header = document.querySelector(".app-header");
+    if (header) {
+      const rect = header.getBoundingClientRect();
+      if (rect.bottom > top && rect.top < bottom)
+        top = Math.max(top, rect.bottom);
+    }
+  }
+  return { top, bottom, sheet };
+}
+function ensureSuggestionBoxVisible(input, box) {
+  if (!input || !box || box.hidden || box.classList.contains("is-closing"))
+    return false;
+  // 前回付けた高さ制限を外して、本来の高さで測り直す
+  box.style.maxHeight = "";
+  if (typeof document === "undefined" || document.activeElement !== input)
+    return false;
+  const bounds = suggestionVisibleBounds(input);
+  const inputRect = input.getBoundingClientRect();
+  const plan = suggestionScrollPlan({
+    inputTop: inputRect.top,
+    inputBottom: inputRect.bottom,
+    boxHeight: box.offsetHeight || box.scrollHeight || 0,
+    visibleTop: bounds.top,
+    visibleBottom: bounds.bottom,
+  });
+  if (plan.delta <= 0 && plan.maxHeight == null) return false;
+  let scrolled = false;
+  if (plan.delta > 0) {
+    if (bounds.sheet) bounds.sheet.scrollTop += plan.delta;
+    else window.scrollBy(0, plan.delta);
+    scrolled = true;
+  }
+  // スクロール上限で計画通りに動けなかった場合は、実際の位置で
+  // 候補の高さを見える範囲に収め直す。
+  const afterRect = input.getBoundingClientRect();
+  const afterBounds = suggestionVisibleBounds(input);
+  const available = afterBounds.bottom - (afterRect.bottom + 4);
+  const desiredHeight = box.offsetHeight || box.scrollHeight || 0;
+  if (desiredHeight > available)
+    box.style.maxHeight = `${Math.max(44, Math.floor(available))}px`;
+  if (
+    scrolled &&
+    ingredientInputScrollSnapshot &&
+    ingredientInputScrollSnapshot.input === input
+  ) {
+    // 意図して動かした位置を新しい保持位置にし、後続の復元で戻さない
+    ingredientInputScrollSnapshot = captureIngredientInputScroll(input);
+  }
+  return scrolled;
+}
+function ensureOpenSuggestionBoxesVisible() {
+  if (typeof document === "undefined") return;
+  document
+    .querySelectorAll(
+      ".ingredient-name-suggestions, .alias-parent-suggestions",
+    )
+    .forEach((box) => {
+      if (box.hidden || box.classList.contains("is-closing")) return;
+      const combo = box.closest(
+        ".ingredient-name-combo, .alias-parent-combo",
+      );
+      const input = combo ? combo.querySelector("input") : null;
+      if (input) ensureSuggestionBoxVisible(input, box);
+    });
+}
+let suggestionVisibilityTimers = [];
+let suggestionViewportListenerInstalled = false;
+function cancelSuggestionVisibilityChecks() {
+  suggestionVisibilityTimers.forEach((timer) => clearTimeout(timer));
+  suggestionVisibilityTimers = [];
+}
+function scheduleSuggestionVisibilityChecks(input, box) {
+  if (typeof window === "undefined") return;
+  if (!suggestionViewportListenerInstalled) {
+    suggestionViewportListenerInstalled = true;
+    // キーボードの開閉・回転で見える範囲が変わったら寄せ直す。
+    // visualViewportのscroll（ピンチ等）では動かさず、手動スクロールと競合させない。
+    const onViewportResize = () => {
+      requestAnimationFrame(ensureOpenSuggestionBoxesVisible);
+      cancelSuggestionVisibilityChecks();
+      suggestionVisibilityTimers.push(
+        setTimeout(ensureOpenSuggestionBoxesVisible, 250),
+      );
+    };
+    if (window.visualViewport)
+      window.visualViewport.addEventListener("resize", onViewportResize);
+    window.addEventListener("resize", onViewportResize);
+    // 自分でスクロールし始めたら、遅延チェックで邪魔しない
+    window.addEventListener(
+      "touchmove",
+      cancelSuggestionVisibilityChecks,
+      { passive: true },
+    );
+    window.addEventListener("wheel", cancelSuggestionVisibilityChecks, {
+      passive: true,
+    });
+  }
+  if (typeof document === "undefined" || document.activeElement !== input)
+    return;
+  cancelSuggestionVisibilityChecks();
+  // キーボードが開き切るまでの遅れに備え、短い間隔で数回だけ確認する
+  [60, 200, 400].forEach((delay) => {
+    suggestionVisibilityTimers.push(
+      setTimeout(() => {
+        if (openSuggestionBoxForInput(input) === box)
+          ensureSuggestionBoxVisible(input, box);
+      }, delay),
+    );
+  });
 }
 function bindIngredientNameSuggestions() {
   // フォーカスが移る前の位置を、タップ／Tabの時点で記録する。
@@ -6705,6 +6924,7 @@ function closeAliasParentSuggestions() {
     box.classList.remove("is-closing");
     box.hidden = true;
     box.innerHTML = "";
+    box.style.maxHeight = "";
   }
   if (input) {
     input.setAttribute("aria-expanded", "false");
@@ -6739,7 +6959,7 @@ function selectAliasParentSuggestion(index, deferClose = false) {
   input.value = candidate.canonical;
   if (!deferClose) {
     closeAliasParentSuggestions();
-    input.focus();
+    input.focus({ preventScroll: true });
     return;
   }
   // タップ／クリックで選んだ場合は、候補リストをすぐ消さない。
@@ -6754,7 +6974,7 @@ function selectAliasParentSuggestion(index, deferClose = false) {
   if (box) box.classList.add("is-closing");
   if (aliasParentCloseTimer) clearTimeout(aliasParentCloseTimer);
   aliasParentCloseTimer = setTimeout(closeAliasParentSuggestions, 400);
-  input.focus();
+  input.focus({ preventScroll: true });
 }
 function renderAliasParentSuggestions(force = false) {
   const input = typeof document !== "undefined" ? $("alias-parent") : null;
@@ -6786,6 +7006,7 @@ function renderAliasParentSuggestions(force = false) {
   if (!candidates.length) {
     box.hidden = true;
     box.innerHTML = "";
+    box.style.maxHeight = "";
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
     return;
@@ -6829,6 +7050,8 @@ function renderAliasParentSuggestions(force = false) {
     });
     el.addEventListener("mouseenter", () => setAliasParentActiveIndex(idx));
   });
+  ensureSuggestionBoxVisible(input, box);
+  scheduleSuggestionVisibilityChecks(input, box);
 }
 function bindAliasParentInput() {
   const input = $("alias-parent");
@@ -7737,6 +7960,8 @@ if (typeof module !== "undefined" && module.exports) {
     calendarYearOptions,
     weekRangeLabel,
     weeksForMonth,
+    compareRecipesByRegistration,
+    suggestionScrollPlan,
     applyRecipeLocal,
     applyDeleteRecipeLocal,
     applyPlanLocal,
