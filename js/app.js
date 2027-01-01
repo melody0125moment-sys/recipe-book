@@ -3108,7 +3108,7 @@ function openDetail(id, options = {}) {
     <div class="btn-row detail-actions">
       <div class="btn-group">
         ${recipe.url ? `<a class="btn btn-primary" href="${esc(recipe.url)}" target="_blank" rel="noopener" style="text-decoration:none"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>作り方</a>` : ""}
-        <button class="btn" type="button" id="detail-shopping"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>
+        <button class="btn" type="button" id="detail-shopping"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物リストへ</button>
         ${wantButtonHtml(recipe, "detail")}
       </div>
       <div class="btn-group">
@@ -6164,7 +6164,7 @@ function renderDayPanel() {
         <select class="plan-meal-select" data-plan-meal="${esc(p.id)}" aria-label="時間帯を変更">${mealOptionsHtml(p.meal || "")}</select>
         <span class="day-entry-break-mobile" aria-hidden="true"></span>
         ${recipe ? `<button class="btn btn-small day-entry-detail" type="button" data-day-detail="${esc(recipe.id)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i>詳細</button>` : ""}
-        ${recipe && p.status === "planned" ? `<button class="btn btn-small day-entry-shopping" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物へ</button>` : ""}
+        ${recipe && p.status === "planned" ? `<button class="btn btn-small day-entry-shopping" type="button" data-day-shopping="${esc(recipe.id)}"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i>買い物リストへ</button>` : ""}
         <button class="btn btn-small btn-danger day-entry-delete" type="button" data-plan-delete="${esc(p.id)}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>削除</button>
       </div>`;
         })
