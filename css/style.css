@@ -359,8 +359,22 @@ legend {
   justify-content: flex-end;
   margin-bottom: 0.6rem;
 }
-.filters input[type="search"] {
+.filter-search-row {
+  display: flex;
+  gap: 0.6rem;
   margin-bottom: 0.6rem;
+}
+.filter-search-row input[type="search"] {
+  flex: 1;
+  min-width: 0;
+}
+.filter-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.7rem;
+}
+.btn-reset-filters {
+  flex-shrink: 0;
 }
 .filter-row {
   display: grid;
@@ -931,8 +945,8 @@ legend {
 }
 /* カレンダーのその日の詳細:
    1行目に料理名とそのすぐ隣にステータス、2行目に日付・時間帯・詳細・
-   買い物へ・削除を並べる。スマホ幅では2行目を日付・時間帯だけにし、
-   詳細・買い物へ・削除を3行目に1行で並べる。
+   買い物リストへ・削除を並べる。スマホ幅では2行目を日付・時間帯だけにし、
+   詳細・買い物リストへ・削除を3行目に1行で並べる。
    タイトルが縦に折れないよう overflow-wrap: anywhere は付けない */
 .day-panel-entry {
   display: flex;
@@ -1527,6 +1541,23 @@ legend {
   flex: none;
   font-size: 16px;
   padding: 0.25rem 0.4rem;
+}
+.shopping-destination {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 0.8rem 0.9rem 0.2rem;
+  margin-bottom: 1rem;
+}
+.shopping-destination .field {
+  margin-bottom: 0.3rem;
+}
+.shopping-destination-note {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+}
+#pantry-destination-modal {
+  z-index: 70;
 }
 pre.preview {
   background: #f6f0e4;
