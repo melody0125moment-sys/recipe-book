@@ -2719,14 +2719,14 @@ function cardHtml(recipe, precomputed = {}) {
   const photo = recipe.photoUrl
     ? `<img class="card-photo" src="${esc(recipe.photoUrl)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;card-photo-placeholder&quot;>${esc((recipe.title || "?").slice(0, 1))}</div>'">`
     : `<div class="card-photo-placeholder">${esc((recipe.title || "?").slice(0, 1))}</div>`;
-  // 一覧カードのメタは開発者と時間だけを1行で出す。
+  // 一覧カードは時間バッジをタイトルの横、開発者をその下に出す。
   // 種類・ジャンル・人前・調理回数は詳細画面で見る。
   const author = String(recipe.author || "").trim();
   const time = formatTimeMin(recipe.timeMin);
-  const meta =
-    author || time
-      ? `<div class="card-meta">${author ? `<span class="card-meta-author">${esc(author)}</span>` : ""}${time ? `<span class="card-meta-time"><i class="fa-solid fa-clock" aria-hidden="true"></i>${esc(time)}</span>` : ""}</div>`
-      : "";
+  const timeBadge = time
+    ? `<span class="card-meta-time"><i class="fa-solid fa-clock" aria-hidden="true"></i>${esc(time)}</span>`
+    : "";
+  const meta = `<div class="card-meta">${author ? `<span class="card-meta-author">${esc(author)}</span>` : ""}</div>`;
   const allTags = manualTags(recipe);
   const tags =
     arumonoBadgeHtml(recipe, precomputed.arumonoOk) +
@@ -2741,7 +2741,10 @@ function cardHtml(recipe, precomputed = {}) {
     <button class="recipe-card" type="button" data-recipe-id="${esc(recipe.id)}">
       ${photo}
       <div class="card-body">
-        <p class="card-title">${esc(recipe.title)}</p>
+        <div class="card-title-row">
+          <p class="card-title">${esc(recipe.title)}</p>
+          ${timeBadge}
+        </div>
         ${meta}
         <div class="tag-list">${tags}</div>
       </div>
