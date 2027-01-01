@@ -2824,7 +2824,7 @@ function cardHtml(recipe, precomputed = {}) {
     <button class="recipe-card" type="button" data-recipe-id="${esc(recipe.id)}">
       ${photo}
       <div class="card-body">
-        <p class="card-title">${esc(recipe.title)}${timeBadge ? ` ${timeBadge}` : ""}</p>
+        <p class="card-title"><span class="card-title-text" data-full-title="${esc(recipe.title)}">${esc(recipe.title)}</span>${timeBadge ? ` ${timeBadge}` : ""}</p>
         ${meta}
         <div class="tag-list">${tags}</div>
       </div>
@@ -2832,6 +2832,71 @@ function cardHtml(recipe, precomputed = {}) {
     ${wantButtonHtml(recipe, "card")}
   </div>`;
 }
+
+// 一覧カードのタイトルは時間バッジ込みで2行に収まる長さまで表示し、
+// 2行を超える場合だけタイトル末尾に「…」を付けて切る。
+// line-clampだとバッジの後ろに「…」が出るため使わない。
+let cardTitleMeasureCtx = null;
+function fitCardTitles() {
+  const titles = document.querySelectorAll("#recipe-grid .card-title");
+  if (!titles.length) return;
+  if (!cardTitleMeasureCtx) {
+    cardTitleMeasureCtx = document.createElement("canvas").getContext("2d");
+  }
+  const ctx = cardTitleMeasureCtx;
+  if (!ctx) return;
+  titles.forEach((titleEl) => {
+    const textEl = titleEl.querySelector(".card-title-text");
+    if (!textEl) return;
+    const full = textEl.dataset.fullTitle || "";
+    const width = titleEl.clientWidth;
+    if (!width) return;
+    const style = getComputedStyle(textEl);
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const badge = titleEl.querySelector(".card-meta-time");
+    const badgeWidth = badge
+      ? badge.offsetWidth + ctx.measureText(" ").width
+      : 0;
+    const chars = Array.from(full);
+    const charWidths = chars.map((ch) => ctx.measureText(ch).width);
+    const ellipsisWidth = ctx.measureText("…").width;
+    // text（先頭count文字）＋「…」（省略時のみ）＋バッジが2行に収まるか
+    const fits = (count, withEllipsis) => {
+      let lines = 1;
+      let lineWidth = 0;
+      for (let i = 0; i < count; i += 1) {
+        const w = charWidths[i];
+        if (lineWidth > 0 && lineWidth + w > width) {
+          lines += 1;
+          if (lines > 2) return false;
+          lineWidth = chars[i] === " " ? 0 : w;
+        } else {
+          lineWidth += w;
+        }
+      }
+      const tailWidth = (withEllipsis ? ellipsisWidth : 0) + badgeWidth;
+      if (tailWidth && lineWidth + tailWidth > width) lines += 1;
+      return lines <= 2;
+    };
+    if (fits(chars.length, false)) {
+      textEl.textContent = full;
+      return;
+    }
+    let lo = 0;
+    let hi = chars.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(mid, true)) lo = mid;
+      else hi = mid - 1;
+    }
+    textEl.textContent = `${chars.slice(0, lo).join("").trimEnd()}…`;
+  });
+}
+let fitCardTitlesTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(fitCardTitlesTimer);
+  fitCardTitlesTimer = setTimeout(fitCardTitles, 120);
+});
 
 function renderList() {
   const list = filteredRecipes();
@@ -2842,6 +2907,7 @@ function renderList() {
       }),
     )
     .join("");
+  fitCardTitles();
   $("list-empty").hidden = list.length > 0;
   $("list-count").textContent = `${list.length}件`;
   document.querySelectorAll("[data-recipe-id]").forEach((el) => {
