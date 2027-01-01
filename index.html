@@ -58,12 +58,22 @@
       <!-- 一覧 -->
       <section id="view-list" class="view">
         <div class="filters card">
-          <input
-            id="search-input"
-            type="search"
-            placeholder="検索"
-            autocomplete="off"
-          />
+          <div class="filter-search-row">
+            <input
+              id="search-input"
+              type="search"
+              placeholder="検索"
+              autocomplete="off"
+            />
+            <button
+              id="btn-reset-filters"
+              class="btn btn-reset-filters"
+              type="button"
+              aria-label="検索条件をリセット"
+            >
+              <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>リセット
+            </button>
+          </div>
           <div class="filter-row">
             <select id="filter-type" aria-label="種類">
               <option value="">種類：すべて</option>
@@ -75,6 +85,7 @@
               <option value="60">1時間以内</option>
               <option value="120">2時間以内</option>
               <option value="240">4時間以内</option>
+              <option value="unset">時間：未設定</option>
             </select>
             <div class="filter-author-wrap ingredient-name-combo">
               <input
@@ -716,6 +727,25 @@
       >
         <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
       </button>
+      </div>
+    </div>
+
+    <!-- 補充送信の送り先確認（背景クリックでは閉じない。×・キャンセル・Escで中止） -->
+    <div id="pantry-destination-modal" class="modal" hidden>
+      <div class="modal-backdrop"></div>
+      <div class="modal-sheet-wrap">
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="送り先の確認">
+          <button
+            id="pantry-destination-close"
+            class="modal-close"
+            type="button"
+            aria-label="閉じる"
+          >
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+          </button>
+          <h2>送り先の確認</h2>
+          <div id="pantry-destination-body"></div>
+        </div>
       </div>
     </div>
 

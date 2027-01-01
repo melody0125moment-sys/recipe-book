@@ -10,6 +10,10 @@ const RECIPE_TYPES = ["主食", "主菜", "副菜", "汁物", "デザート", "�
 // マスタ登録タブで名前変更・削除できる。古いGAS・旧モックで
 // genresが返らない場合だけ、この初期候補を表示・選択できるようにする。
 const DEFAULT_GENRES = ["和食", "イタリアン", "中華", "韓国", "フレンチ", "タイ"];
+// 一覧のジャンル絞り込みで「ジャンル未設定のレシピだけ」を選ぶための表示名と内部値。
+// 空欄（全て）と区別するため、state.filterGenre には内部値を入れる。
+const GENRE_UNSET_LABEL = "未設定";
+const GENRE_UNSET_FILTER = "__genre_unset__";
 function normalizeGenreNames(names) {
   const result = [];
   const seen = new Set();
@@ -57,6 +61,48 @@ function genreCandidates(query, genres) {
       name,
       exactMatch: normalizeName(name) === q,
     }));
+}
+// 一覧のジャンル絞り込み用候補。各ジャンルの後ろに「未設定」を並べる。
+// 空欄のときは全ジャンル＋未設定を出し、入力中は部分一致するものだけ出す。
+function genreFilterCandidates(query, genres) {
+  const q = normalizeName(query || "");
+  const unset = {
+    type: "unset",
+    name: GENRE_UNSET_LABEL,
+    exactMatch: q === normalizeName(GENRE_UNSET_LABEL),
+  };
+  if (!q) {
+    return [
+      ...normalizeGenreNames(genres)
+        .filter((genre) => normalizeName(genre) !== normalizeName(GENRE_UNSET_LABEL))
+        .slice(0, 20)
+        .map((name) => ({ type: "existing", name, exactMatch: false })),
+      unset,
+    ];
+  }
+  const matched = genreCandidates(query, genres).filter(
+    (candidate) => normalizeName(candidate.name) !== normalizeName(GENRE_UNSET_LABEL),
+  );
+  if (normalizeName(GENRE_UNSET_LABEL).includes(q)) matched.push(unset);
+  return matched;
+}
+// ジャンル絞り込みの判定。空欄=全て、内部値=未設定のレシピだけ、それ以外は完全一致。
+function recipeMatchesGenreFilter(recipeGenre, filterGenre) {
+  if (!filterGenre) return true;
+  if (filterGenre === GENRE_UNSET_FILTER) return !normalizeName(recipeGenre);
+  return normalizeName(recipeGenre) === normalizeName(filterGenre);
+}
+// 一覧の目安時間絞り込みで「目安時間未設定のレシピだけ」を選ぶための内部値。
+// 空欄（全て）・分数（○分以内）と区別する。
+const TIME_UNSET_FILTER = "unset";
+// 目安時間絞り込みの判定。空欄=全て、内部値=未設定のレシピだけ、
+// それ以外は分数として「○分以内」（未設定は含まない）。
+function recipeMatchesTimeFilter(timeMin, filterValue) {
+  if (!filterValue) return true;
+  const n = Number(timeMin);
+  if (filterValue === TIME_UNSET_FILTER) return !(n > 0);
+  const limit = Number(filterValue);
+  return n > 0 && n <= limit;
 }
 // 目安時間プルダウンの選択肢。内部値は分（timeMin）。999 = 4時間以上（煮込み系）
 const TIME_OPTIONS = [
@@ -1233,7 +1279,7 @@ const state = {
   },
   masterTab: "food", // マスタ登録タブ内の切り替え（food / genre）
   genreEditingName: "", // ジャンル編集中の元の名前
-  filterGenre: "", // ジャンル絞り込み（完全一致したジャンル名）
+  filterGenre: "", // ジャンル絞り込み（空欄=全て、GENRE_UNSET_FILTER=未設定、それ以外は完全一致したジャンル名）
   // 保存されている食品マスタ項目（保存対象）。
   // data.aliases は旧別名の取り合い等をそろえた実効表（照合用）。
   aliasRows: [],
@@ -1310,6 +1356,33 @@ function defaultShoppingFolder(folders) {
       (f) => String((f && f.name) || "").trim() === DEFAULT_SHOPPING_FOLDER_NAME,
     ) || null
   );
+}
+// 送信時の送り先の初期選択。基本の補充先が設定されていればそれ、
+// 未設定なら「スーパー」（無ければ null で呼び出し側が先頭等に落とす）。
+function preferredShoppingFolder(folders, settings) {
+  const list = folders || [];
+  const s = settings || (state.data && state.data.settings) || {};
+  if (s.pantryFolderId) {
+    const found = list.find((f) => f && f.folderId === s.pantryFolderId);
+    if (found) return found;
+  }
+  return defaultShoppingFolder(list);
+}
+// フォルダ一覧に基本の補充先が含まれていなければ先頭に足す
+// （一覧取得に失敗しても、設定済みの送り先へは送れるように）。
+function shoppingFolderOptions(folders, settings) {
+  const options = [...(folders || [])];
+  const s = settings || (state.data && state.data.settings) || {};
+  if (
+    s.pantryFolderId &&
+    !options.some((f) => f && f.folderId === s.pantryFolderId)
+  ) {
+    options.unshift({
+      folderId: s.pantryFolderId,
+      name: s.pantryFolderName || s.pantryFolderId,
+    });
+  }
+  return options;
 }
 function gasUrlFor(env) {
   return (
@@ -1900,14 +1973,16 @@ async function loadShoppingFolders(force = false) {
   state.shoppingFoldersLoadedFor = cacheKey;
   return state.folderOptions;
 }
-async function apiSendPantryLow(name) {
+// folder を渡すと、その回だけそのフォルダへ送る（基本の補充先は変えない）。
+async function apiSendPantryLow(name, folder) {
   assertEnvWritable();
   const settings = state.data.settings || {};
+  const chosen = folder && folder.folderId ? folder : null;
   const payload = {
     name,
     matchName: "",
-    folderId: settings.pantryFolderId || "",
-    folderName: settings.pantryFolderName || "",
+    folderId: chosen ? chosen.folderId : settings.pantryFolderId || "",
+    folderName: chosen ? chosen.folderName || "" : settings.pantryFolderName || "",
   };
   // サンプルモードでは実送信しない（プレビューのみ）。
   // 開発環境では、名前に「テスト」を含むフォルダ宛てだけ実送信を許可し、
@@ -1976,7 +2051,11 @@ async function apiSaveGenres(names, options = {}) {
       if (remove && state.filterGenre === remove) state.filterGenre = "";
       const filterInput =
         typeof document !== "undefined" ? $("filter-genre") : null;
-      if (filterInput) filterInput.value = state.filterGenre;
+      if (filterInput)
+        filterInput.value =
+          state.filterGenre === GENRE_UNSET_FILTER
+            ? GENRE_UNSET_LABEL
+            : state.filterGenre;
     }
   };
   if (state.isMock) {
@@ -2413,7 +2492,7 @@ function removePantrySendError(id, render = true) {
   );
   if (render && state.pantrySendErrors.length !== before) renderPantryLowMsg();
 }
-function addPantrySendError(name, message) {
+function addPantrySendError(name, message, folder) {
   const id = ++pantryErrorSeq;
   // 同じ材料の古いエラーは置き換え、最大3件までにする。
   (state.pantrySendErrors || [])
@@ -2422,7 +2501,13 @@ function addPantrySendError(name, message) {
   state.pantrySendErrors = (state.pantrySendErrors || []).filter(
     (e) => e.name !== name,
   );
-  state.pantrySendErrors.push({ id, name, message });
+  state.pantrySendErrors.push({
+    id,
+    name,
+    message,
+    folderId: folder && folder.folderId ? folder.folderId : "",
+    folderName: folder && folder.folderName ? folder.folderName : "",
+  });
   while (state.pantrySendErrors.length > 3) {
     const removed = state.pantrySendErrors.shift();
     if (removed) clearPantrySendErrorTimer(removed.id);
@@ -2562,20 +2647,15 @@ function compareRecipesByRegistration(a, b, orderIndex, direction) {
 function filteredRecipes() {
   const query = $("search-input").value.trim();
   const type = $("filter-type").value;
-  const time = $("filter-time").value ? Number($("filter-time").value) : null;
+  const time = $("filter-time").value;
   const author = normalizeName($("filter-author").value);
   const sort = $("filter-sort").value;
   let list = state.data.recipes.filter((r) => {
     if (!recipeMatchesKeyword(r, query)) return false;
     if (type && r.type !== type) return false;
-    if (
-      state.filterGenre &&
-      normalizeName(r.genre) !== normalizeName(state.filterGenre)
-    )
-      return false;
+    if (!recipeMatchesGenreFilter(r.genre, state.filterGenre)) return false;
     if (author && !normalizeName(r.author).includes(author)) return false;
-    if (time !== null && !(Number(r.timeMin) > 0 && Number(r.timeMin) <= time))
-      return false;
+    if (!recipeMatchesTimeFilter(r.timeMin, time)) return false;
     if (state.filterWant && !isWantToMake(r)) return false;
     if (!recipeMatchesIngredientFilters(r, state.filterIngredients))
       return false;
@@ -2818,6 +2898,31 @@ function renderFilterTags() {
       renderList();
     });
   });
+}
+
+// 検索・絞り込み条件をすべて初期状態に戻す。並び順は検索条件ではないため残す。
+function resetSearchFilters() {
+  $("search-input").value = "";
+  $("filter-type").value = "";
+  $("filter-time").value = "";
+  $("filter-author").value = "";
+  updateAuthorFilterClear();
+  const genreInput = $("filter-genre");
+  genreInput.value = "";
+  state.filterGenre = "";
+  updateGenreSelectionState(genreInput);
+  const ingredientInput = $("filter-ingredient");
+  ingredientInput.value = "";
+  clearIngredientSelection(ingredientInput);
+  state.filterIngredients.clear();
+  state.filterTags.clear();
+  state.filterWant = false;
+  closeAuthorSuggestions();
+  closeGenreSuggestions();
+  closeIngredientNameSuggestions();
+  renderFilterIngredients();
+  renderFilterTags();
+  renderList();
 }
 
 /* ---------- 詳細 ---------- */
@@ -6181,17 +6286,24 @@ async function openShopping(recipeId) {
     })
     .join("");
 
-  const defaultFolder = defaultShoppingFolder(folders) || folders[0] || null;
+  const folderOptions = shoppingFolderOptions(folders);
+  const defaultFolder =
+    preferredShoppingFolder(folderOptions) || folderOptions[0] || null;
+  const basicFolderName =
+    (state.data.settings || {}).pantryFolderName || DEFAULT_SHOPPING_FOLDER_NAME;
   body.innerHTML = `
     <p><strong>${esc(recipe.title)}</strong>（${servingsOf(recipe)}人前）<br><span class="muted">常備・代替・＋αは初期オフ。</span></p>
     ${state.envMismatch ? `<p class="env-warning">${esc(envMismatchMessage())}</p>` : ""}
     ${state.env === "dev" && !state.isMock ? '<p class="status-msg">開発では「テスト」フォルダのみ送信可。</p>' : ""}
-    ${folderNote ? `<p class="muted">${esc(folderNote)}</p>` : ""}
-    <label class="field">送り先（基本は「スーパー」、変更可）
-      <select id="shopping-folder">
-        ${folders.map((f) => `<option value="${esc(f.folderId)}"${defaultFolder && f.folderId === defaultFolder.folderId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
-      </select>
-    </label>
+    ${folderNote && !folderOptions.length ? `<p class="muted">${esc(folderNote)}</p>` : ""}
+    <div class="shopping-destination">
+      <label class="field">送り先（変更可）
+        <select id="shopping-folder">
+          ${folderOptions.map((f) => `<option value="${esc(f.folderId)}"${defaultFolder && f.folderId === defaultFolder.folderId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
+        </select>
+      </label>
+      <p class="muted shopping-destination-note">基本は「${esc(basicFolderName)}」。変更は今回だけ。</p>
+    </div>
     <label class="field">レシピ名
       <input id="shopping-title" type="text" value="${esc(recipe.title)}">
     </label>
@@ -6358,6 +6470,134 @@ async function sendShopping() {
   }
 }
 
+/* ---------- 補充送信の送り先確認 ---------- */
+// 「なくなりそう」の補充送信は、毎回送り先を確認してから送る。
+// 初期選択は基本の補充先（未設定なら「スーパー」）で、
+// ここで変更しても基本の補充先の設定は変えない（その回だけ）。
+let pantryDestinationCancel = null;
+let pantryDestinationQueue = Promise.resolve();
+function cancelPantryDestination() {
+  if (pantryDestinationCancel) pantryDestinationCancel();
+}
+// 確認画面が重ならないよう、複数アイテム分は順番に出す。
+function confirmPantryDestination(names, preferredFolder) {
+  const task = () => confirmPantryDestinationOnce(names, preferredFolder);
+  const result = pantryDestinationQueue.then(task, task);
+  pantryDestinationQueue = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+// 選んだフォルダ { folderId, folderName } を返し、キャンセル時は null。
+async function confirmPantryDestinationOnce(names, preferredFolder) {
+  const modal = $("pantry-destination-modal");
+  const body = $("pantry-destination-body");
+  if (!modal || !body) return null;
+  const settings = state.data.settings || {};
+  const basicFolderName =
+    settings.pantryFolderName || DEFAULT_SHOPPING_FOLDER_NAME;
+  const namesHtml = (names || [])
+    .map((name) => `「${esc(name)}」`)
+    .join("・");
+  body.innerHTML = `
+    <p><strong>${namesHtml}</strong>を補充リストへ送ります。</p>
+    <p class="muted">フォルダ取得中…</p>`;
+  modal.hidden = false;
+  resetModalScroll("pantry-destination");
+  updateBackToTopVisibility();
+  // フォルダ取得中でも×・Escでキャンセルできるようにする
+  let cancelledWhileLoading = false;
+  pantryDestinationCancel = () => {
+    cancelledWhileLoading = true;
+    pantryDestinationCancel = null;
+    modal.hidden = true;
+    updateBackToTopVisibility();
+  };
+
+  let folders = [];
+  let loadError = "";
+  try {
+    folders = await loadShoppingFolders();
+  } catch (err) {
+    loadError = err.message;
+  }
+  if (cancelledWhileLoading) return null;
+  const options = shoppingFolderOptions(folders);
+  if (
+    preferredFolder &&
+    preferredFolder.folderId &&
+    !options.some((f) => f.folderId === preferredFolder.folderId)
+  ) {
+    options.unshift({
+      folderId: preferredFolder.folderId,
+      name: preferredFolder.folderName || preferredFolder.folderId,
+    });
+  }
+  const defaultFolder =
+    (preferredFolder &&
+      options.find((f) => f.folderId === preferredFolder.folderId)) ||
+    preferredShoppingFolder(options) ||
+    options[0] ||
+    null;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (folder) => {
+      if (settled) return;
+      settled = true;
+      pantryDestinationCancel = null;
+      modal.hidden = true;
+      updateBackToTopVisibility();
+      resolve(folder);
+    };
+    pantryDestinationCancel = () => finish(null);
+    body.innerHTML = `
+      <p><strong>${namesHtml}</strong>を補充リストへ送ります。</p>
+      ${state.env === "dev" && !state.isMock ? '<p class="status-msg">開発では「テスト」フォルダのみ送信可。</p>' : ""}
+      ${loadError ? `<p class="muted">取得エラー: ${esc(loadError)}</p>` : ""}
+      ${options.length ? "" : '<p class="status-msg">送り先フォルダを取得できませんでした。</p>'}
+      <div class="shopping-destination">
+        <label class="field">送り先（変更可）
+          <select id="pantry-destination-folder">
+            ${options.map((f) => `<option value="${esc(f.folderId)}"${defaultFolder && f.folderId === defaultFolder.folderId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}
+          </select>
+        </label>
+        <p class="muted shopping-destination-note">基本は「${esc(basicFolderName)}」。変更は今回だけ。</p>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" id="pantry-destination-send"${options.length ? "" : " disabled"}><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span id="pantry-destination-send-label">${esc(shoppingSendButtonLabel(defaultFolder ? defaultFolder.name : ""))}</span></button>
+        <button class="btn" type="button" id="pantry-destination-cancel"><i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル</button>
+      </div>`;
+    const select = $("pantry-destination-folder");
+    if (select) {
+      select.addEventListener("change", () => {
+        const label = $("pantry-destination-send-label");
+        if (label)
+          label.textContent = shoppingSendButtonLabel(
+            select.selectedOptions[0]
+              ? select.selectedOptions[0].textContent
+              : "",
+          );
+      });
+    }
+    const sendBtn = $("pantry-destination-send");
+    if (sendBtn) {
+      sendBtn.addEventListener("click", () => {
+        if (!select || !select.value) return;
+        finish({
+          folderId: select.value,
+          folderName: select.selectedOptions[0]
+            ? select.selectedOptions[0].textContent.trim()
+            : "",
+        });
+      });
+    }
+    const cancelBtn = $("pantry-destination-cancel");
+    if (cancelBtn) cancelBtn.addEventListener("click", () => finish(null));
+  });
+}
+
 /* ---------- モーダル・画面切り替え ---------- */
 function closeModal(name) {
   $(name + "-modal").hidden = true;
@@ -6381,6 +6621,10 @@ function bindModalEscape() {
     if (e.key !== "Escape") return;
     if (!$("photo-crop-modal").hidden) {
       cancelPhotoCrop();
+      return;
+    }
+    if (!$("pantry-destination-modal").hidden) {
+      cancelPantryDestination();
       return;
     }
     if (!$("form-modal").hidden || !$("shopping-modal").hidden) return;
@@ -6765,7 +7009,11 @@ function renderPantryLowMsg() {
         const items = pantryPromptItems(prunePantryFolderPrompt());
         state.pantryFolderPrompt = null;
         renderPantryFolderSetting();
-        if (items.length) await sendPantryLowItemsWithFeedback(items);
+        if (items.length)
+          await sendPantryLowItemsWithFeedback(items, {
+            folderId,
+            folderName: folderName || "",
+          });
         else renderPantry();
       } catch (err) {
         saveBtn.disabled = false;
@@ -6790,10 +7038,13 @@ function renderPantryLowMsg() {
       if (state.pantryLowPending.has(key)) return;
       // 再試行中はエラー枠が自動で消えないようにする
       clearPantrySendErrorTimer(e.id);
-      if (!(state.data.settings || {}).pantryFolderId) {
-        addToPantryFolderPrompt(e.name);
-        renderPantry();
-        await refreshPantryFolderOptions();
+      const preferredFolder = e.folderId
+        ? { folderId: e.folderId, folderName: e.folderName || "" }
+        : null;
+      const folder = await confirmPantryDestination([e.name], preferredFolder);
+      if (!folder) {
+        // キャンセルしたら送らず、エラー表示は残す（消去タイマーを戻す）
+        addPantrySendError(e.name, e.message, preferredFolder);
         renderPantry();
         return;
       }
@@ -6802,6 +7053,7 @@ function renderPantryLowMsg() {
       try {
         await sendPantryLowWithFeedback(e.name, {
           deferRender: true,
+          folder,
         });
       } finally {
         state.pantryLowPending.delete(key);
@@ -6814,30 +7066,37 @@ function renderPantryLowMsg() {
 async function sendPantryLowWithFeedback(name, options) {
   const opts = options || {};
   const settings = state.data.settings || {};
+  const folder = opts.folder && opts.folder.folderId ? opts.folder : null;
+  const folderName =
+    (folder && folder.folderName) || settings.pantryFolderName || "";
   const actualSend =
     !state.isMock &&
-    !(state.env === "dev" && !isTestFolderName(settings.pantryFolderName || ""));
+    !(state.env === "dev" && !isTestFolderName(folderName));
   // 常備食品の切替ではチップ側のスピナーで足りるため、
   // 画面全体を覆う表示は出さず、他の材料も操作できるようにする。
   const showOverlay = actualSend && !opts.suppressBusy;
   if (showOverlay) showBusy("補充リストへ送信中…");
   try {
-    const res = await apiSendPantryLow(name);
+    const res = await apiSendPantryLow(name, folder);
     removePantrySendErrorsForName(name);
     if (res.preview) {
       setPantryLowMsg(
         res.devGuard
           ? `プレビュー（未送信）: 開発では「テスト」フォルダのみ送信可。`
-          : `プレビュー（未送信）: 「${settings.pantryFolderName || res.folderName || "(未選択)"}」へ「${name}」を入れます。`,
+          : `プレビュー（未送信）: 「${folderName || res.folderName || "(未選択)"}」へ「${name}」を入れます。`,
       );
     } else {
-      setPantryLowMsg(`「${name}」を補充リストに入れました。`);
+      setPantryLowMsg(
+        folderName
+          ? `「${name}」を「${folderName}」の補充リストに入れました。`
+          : `「${name}」を補充リストに入れました。`,
+      );
     }
     if (!opts.deferRender) renderPantry();
     return { ok: true, res };
   } catch (err) {
     clearPantryLowMsg();
-    addPantrySendError(name, friendlyErrorMessage(err));
+    addPantrySendError(name, friendlyErrorMessage(err), folder);
     if (!opts.deferRender) renderPantry();
     return { ok: false, error: err };
   } finally {
@@ -6845,8 +7104,18 @@ async function sendPantryLowWithFeedback(name, options) {
   }
 }
 
-// 補充先選択待ちだった複数アイテムをまとめて送る
-async function sendPantryLowItemsWithFeedback(items) {
+// 複数アイテムをまとめて送る。folderOverride が無ければ、
+// 送る前に1回だけ送り先確認画面を出す（キャンセル時は送らない）。
+async function sendPantryLowItemsWithFeedback(items, folderOverride) {
+  let folder =
+    folderOverride && folderOverride.folderId ? folderOverride : null;
+  if (!folder) {
+    folder = await confirmPantryDestination(items.map((item) => item.name));
+    if (!folder) {
+      renderPantry();
+      return [];
+    }
+  }
   const results = [];
   for (const item of items) {
     const key = pantryKey(item.name);
@@ -6858,6 +7127,7 @@ async function sendPantryLowItemsWithFeedback(items) {
         item,
         ...(await sendPantryLowWithFeedback(item.name, {
           deferRender: true,
+          folder,
         })),
       });
     } finally {
@@ -6868,7 +7138,9 @@ async function sendPantryLowItemsWithFeedback(items) {
   if (sent.length > 1) {
     const names = sent.map((r) => `「${r.item.name}」`).join("・");
     setPantryLowMsg(
-      `${names}を補充リストに入れました。`,
+      folder.folderName
+        ? `${names}を「${folder.folderName}」の補充リストに入れました。`
+        : `${names}を補充リストに入れました。`,
     );
   }
   renderPantry();
@@ -6895,6 +7167,21 @@ async function togglePantryLow(idx) {
   clearPantryLowMsg();
   renderPantryRelated();
 
+  // 「なくなりそう」にする場合は、保存・送信の前に毎回送り先を確認する。
+  // キャンセルしたら送信せず、見た目も元の「十分」に戻す
+  // （シートへもまだ書いていない）。
+  let folder = null;
+  if (newLow) {
+    folder = await confirmPantryDestination([name]);
+    if (!folder) {
+      applyPantryLocal(name, oldLow);
+      if (state.isMock) saveMock();
+      state.pantryLowPending.delete(key);
+      renderPantryRelated();
+      return;
+    }
+  }
+
   try {
     await apiSetPantryLow(name, newLow);
   } catch (err) {
@@ -6916,19 +7203,11 @@ async function togglePantryLow(idx) {
     renderPantryRelated();
     return;
   }
-  if (!(state.data.settings || {}).pantryFolderId) {
-    addToPantryFolderPrompt(name);
-    clearPantryLowMsg();
-    state.pantryLowPending.delete(key);
-    renderPantryRelated();
-    await refreshPantryFolderOptions();
-    renderPantry();
-    return;
-  }
   try {
     await sendPantryLowWithFeedback(name, {
       deferRender: true,
       suppressBusy: true,
+      folder,
     });
   } finally {
     state.pantryLowPending.delete(key);
@@ -7175,9 +7454,14 @@ function closeGenreSuggestions() {
 function updateGenreSelectionState(input) {
   if (!input) return false;
   const name = input.value.trim();
-  const exact = name
-    ? findGenre(name, effectiveGenres(state.data))
-    : "";
+  // 絞り込み欄では「未設定」も確定した選択として扱う（登録フォームでは対象外）。
+  const exact =
+    input.dataset.genreContext === "filter" &&
+    normalizeName(name) === normalizeName(GENRE_UNSET_LABEL)
+      ? GENRE_UNSET_LABEL
+      : name
+        ? findGenre(name, effectiveGenres(state.data))
+        : "";
   const unconfirmed = !!name && !exact;
   input.classList.toggle("is-unconfirmed", unconfirmed);
   input.setAttribute("aria-invalid", unconfirmed ? "true" : "false");
@@ -7218,7 +7502,10 @@ function setGenreNameActiveIndex(index) {
 function applyGenreFilterFromInput(input) {
   if (!input || input.id !== "filter-genre") return;
   const exact = findGenre(input.value, effectiveGenres(state.data));
-  const next = exact || "";
+  const next =
+    normalizeName(input.value) === normalizeName(GENRE_UNSET_LABEL)
+      ? GENRE_UNSET_FILTER
+      : exact || "";
   if (state.filterGenre !== next) {
     state.filterGenre = next;
     renderList();
@@ -7274,10 +7561,10 @@ function renderGenreSuggestions(input, force = false) {
     closeGenreSuggestions();
   genreNameActiveInput = input;
   box.classList.remove("is-closing");
-  genreNameSuggestionItems = genreCandidates(
-    input.value,
-    effectiveGenres(state.data),
-  );
+  genreNameSuggestionItems =
+    input.dataset.genreContext === "filter"
+      ? genreFilterCandidates(input.value, effectiveGenres(state.data))
+      : genreCandidates(input.value, effectiveGenres(state.data));
   const trimmed = input.value.trim();
   if (
     input.dataset.genreContext === "form" &&
@@ -7360,7 +7647,9 @@ function bindGenreInputs() {
     const input = e.target.closest(".genre-name-input");
     if (!input) return;
     updateGenreSelectionState(input);
-    if (input.value.trim()) renderGenreSuggestions(input);
+    // 絞り込み欄は空欄でも候補（各ジャンル＋未設定）を出す。
+    if (input.value.trim() || input.dataset.genreContext === "filter")
+      renderGenreSuggestions(input);
   });
   document.addEventListener("focusout", (e) => {
     const input = e.target.closest(".genre-name-input");
@@ -8326,6 +8615,9 @@ function init() {
   renderSettings();
   bindCloseButtons(document);
   bindModalEscape();
+  const pantryDestinationClose = $("pantry-destination-close");
+  if (pantryDestinationClose)
+    pantryDestinationClose.addEventListener("click", cancelPantryDestination);
   bindBackToTop();
 
   document.querySelectorAll(".tab").forEach((tab) => {
@@ -8348,6 +8640,7 @@ function init() {
     $(id).addEventListener("change", renderList),
   );
   $("btn-random").addEventListener("click", openRandomRecipe);
+  $("btn-reset-filters").addEventListener("click", resetSearchFilters);
 
   document.querySelectorAll("[data-master-tab]").forEach((el) => {
     el.addEventListener("click", () => setMasterTab(el.dataset.masterTab));
@@ -8676,7 +8969,10 @@ function init() {
         if (items.length) {
           state.masterTab = "food";
           switchView("aliases");
-          await sendPantryLowItemsWithFeedback(items);
+          await sendPantryLowItemsWithFeedback(items, {
+            folderId,
+            folderName,
+          });
         }
       }
     } catch (err) {
@@ -8770,6 +9066,8 @@ if (typeof module !== "undefined" && module.exports) {
     isPrivateIpHost,
     isTestFolderName,
     defaultShoppingFolder,
+    preferredShoppingFolder,
+    shoppingFolderOptions,
     weekStartOf,
     addDays,
     weekTitle,
@@ -8803,5 +9101,9 @@ if (typeof module !== "undefined" && module.exports) {
     effectiveGenres,
     findGenre,
     genreCandidates,
+    genreFilterCandidates,
+    recipeMatchesGenreFilter,
+    GENRE_UNSET_LABEL,
+    GENRE_UNSET_FILTER,
   };
 }

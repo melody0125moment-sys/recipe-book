@@ -359,8 +359,17 @@ legend {
   justify-content: flex-end;
   margin-bottom: 0.6rem;
 }
-.filters input[type="search"] {
+.filter-search-row {
+  display: flex;
+  gap: 0.6rem;
   margin-bottom: 0.6rem;
+}
+.filter-search-row input[type="search"] {
+  flex: 1;
+  min-width: 0;
+}
+.btn-reset-filters {
+  flex-shrink: 0;
 }
 .filter-row {
   display: grid;
@@ -1527,6 +1536,23 @@ legend {
   flex: none;
   font-size: 16px;
   padding: 0.25rem 0.4rem;
+}
+.shopping-destination {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 0.8rem 0.9rem 0.2rem;
+  margin-bottom: 1rem;
+}
+.shopping-destination .field {
+  margin-bottom: 0.3rem;
+}
+.shopping-destination-note {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+}
+#pantry-destination-modal {
+  z-index: 70;
 }
 pre.preview {
   background: #f6f0e4;
