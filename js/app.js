@@ -2719,7 +2719,7 @@ function cardHtml(recipe, precomputed = {}) {
   const photo = recipe.photoUrl
     ? `<img class="card-photo" src="${esc(recipe.photoUrl)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;card-photo-placeholder&quot;>${esc((recipe.title || "?").slice(0, 1))}</div>'">`
     : `<div class="card-photo-placeholder">${esc((recipe.title || "?").slice(0, 1))}</div>`;
-  // 一覧カードは時間バッジをタイトルの横、開発者をその下に出す。
+  // 一覧カードは時間バッジをタイトル文字のすぐ後ろに続け、開発者をその下に出す。
   // 種類・ジャンル・人前・調理回数は詳細画面で見る。
   const author = String(recipe.author || "").trim();
   const time = formatTimeMin(recipe.timeMin);
@@ -2741,10 +2741,7 @@ function cardHtml(recipe, precomputed = {}) {
     <button class="recipe-card" type="button" data-recipe-id="${esc(recipe.id)}">
       ${photo}
       <div class="card-body">
-        <div class="card-title-row">
-          <p class="card-title">${esc(recipe.title)}</p>
-          ${timeBadge}
-        </div>
+        <p class="card-title">${esc(recipe.title)}${timeBadge ? ` ${timeBadge}` : ""}</p>
         ${meta}
         <div class="tag-list">${tags}</div>
       </div>
