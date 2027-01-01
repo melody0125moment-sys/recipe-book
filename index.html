@@ -42,11 +42,8 @@
           <i class="fa-solid fa-calendar-days" aria-hidden="true"></i
           >カレンダー
         </button>
-        <button class="tab" data-view="pantry" type="button">
-          <i class="fa-solid fa-jar" aria-hidden="true"></i>常備食品
-        </button>
         <button class="tab" data-view="aliases" type="button">
-          <i class="fa-solid fa-carrot" aria-hidden="true"></i>食品マスタ
+          <i class="fa-solid fa-carrot" aria-hidden="true"></i>マスタ登録
         </button>
         <button class="tab" data-view="settings" type="button">
           <i class="fa-solid fa-gear" aria-hidden="true"></i>設定
@@ -99,6 +96,26 @@
               </button>
               <datalist id="author-names"></datalist>
             </div>
+            <div class="filter-genre-wrap ingredient-name-combo">
+              <input
+                id="filter-genre"
+                class="genre-name-input"
+                type="text"
+                placeholder="ジャンル"
+                aria-label="ジャンルで絞り込む"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+                data-genre-context="filter"
+              />
+              <div
+                class="ingredient-name-suggestions genre-name-suggestions"
+                role="listbox"
+                aria-label="ジャンルの候補"
+                hidden
+              ></div>
+            </div>
             <select id="filter-sort" aria-label="並び順">
               <option value="new">登録が新しい順</option>
               <option value="old">登録が古い順</option>
@@ -143,121 +160,6 @@
         <p id="list-empty" class="empty" hidden>
           レシピがありません。
         </p>
-      </section>
-
-      <!-- 常備食品 -->
-      <section id="view-pantry" class="view" hidden>
-        <div class="card">
-          <h2>常備食品</h2>
-          <p class="muted desc-text">
-            <span class="desc-line">常にある食品を登録。</span
-            ><span class="desc-line">カート＋で補充リストへ。</span>
-          </p>
-          <div class="pantry-input-row">
-            <div class="ingredient-name-combo">
-              <input
-                id="pantry-input"
-                class="ingredient-name-input"
-                type="text"
-                placeholder="食品マスタから選択"
-                title="例：パスタ（1.6mm）"
-                aria-label="常備食品の名前"
-                autocomplete="off"
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded="false"
-              />
-              <div
-                class="ingredient-name-suggestions"
-                role="listbox"
-                aria-label="食品マスタの候補"
-                hidden
-              ></div>
-            </div>
-            <button id="pantry-add" class="btn btn-primary" type="button">
-              <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
-            </button>
-          </div>
-          <div
-            id="pantry-food-register"
-            class="food-register-panel"
-            hidden
-          >
-            <div class="food-register-head">
-              <strong class="food-register-title" tabindex="-1">
-                食品マスタに登録
-              </strong>
-              <span
-                id="pantry-food-register-target"
-                class="food-register-target"
-              ></span>
-            </div>
-            <div class="food-register-fields">
-              <label class="field food-register-name-field">
-                <span>食品名</span>
-                <input
-                  id="pantry-food-register-name"
-                  class="food-register-name"
-                  type="text"
-                  autocomplete="off"
-                />
-              </label>
-              <label class="field">
-                <span>カテゴリ</span>
-                <select
-                  id="pantry-food-register-category"
-                  class="food-register-category"
-                ></select>
-              </label>
-              <div class="field">
-                <label for="pantry-food-register-parent">所属</label>
-                <div class="alias-parent-combo food-register-parent-combo">
-                  <input
-                    id="pantry-food-register-parent"
-                    class="food-register-parent"
-                    type="text"
-                    autocomplete="off"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded="false"
-                    aria-controls="pantry-food-register-parent-suggestions"
-                  />
-                  <div
-                    id="pantry-food-register-parent-suggestions"
-                    class="alias-parent-suggestions food-register-parent-suggestions"
-                    role="listbox"
-                    aria-label="所属の候補"
-                    hidden
-                  ></div>
-                </div>
-              </div>
-            </div>
-            <label class="check-row food-register-pantry">
-              <input
-                id="pantry-food-register-pantry"
-                class="food-register-pantry-checkbox"
-                type="checkbox"
-              />
-              <span>常備食品に入れる</span>
-            </label>
-            <p class="food-register-msg muted" aria-live="polite"></p>
-            <div class="btn-row food-register-actions">
-              <button
-                class="btn btn-primary food-register-submit"
-                type="button"
-              >
-                <i class="fa-solid fa-plus" aria-hidden="true"></i>登録
-              </button>
-              <button class="btn food-register-cancel" type="button">
-                <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
-              </button>
-            </div>
-          </div>
-          <div id="pantry-list" class="chip-row"></div>
-          <p id="pantry-msg" class="muted"></p>
-          <div id="pantry-low-msg"></div>
-        </div>
-        <div id="pantry-results"></div>
       </section>
 
       <!-- カレンダー -->
@@ -308,10 +210,23 @@
         </div>
       </section>
 
-      <!-- 食品マスタ -->
+      <!-- マスタ登録（食品・ジャンル） -->
       <section id="view-aliases" class="view" hidden>
         <div class="card">
-          <h2>食品マスタ</h2>
+          <h2>マスタ登録</h2>
+          <div class="chip-row master-switch" role="tablist" aria-label="マスタの切り替え">
+            <button class="chip is-on" type="button" data-master-tab="food" aria-pressed="true">
+              <i class="fa-solid fa-carrot" aria-hidden="true"></i>食品
+            </button>
+            <button class="chip" type="button" data-master-tab="genre" aria-pressed="false">
+              <i class="fa-solid fa-globe" aria-hidden="true"></i>ジャンル
+            </button>
+          </div>
+          <div id="master-food-panel">
+          <p class="muted desc-text">
+            <span class="desc-line">常備・なくなりそうもここで選べます。</span
+            ><span class="desc-line">カート＋で補充リストへ。</span>
+          </p>
           <form id="alias-form" class="alias-form">
             <div class="alias-form-row">
               <label class="field"
@@ -387,6 +302,29 @@
               >すべて削除
             </button>
           </div>
+          <p id="pantry-msg" class="muted"></p>
+          <div id="pantry-low-msg"></div>
+          <div id="pantry-results"></div>
+          </div>
+          <div id="master-genre-panel" hidden>
+            <form id="genre-form" class="alias-form">
+              <label class="field alias-name-field">
+                <span>ジャンル名</span>
+                <input id="genre-name-input" type="text" autocomplete="off" aria-label="ジャンル名" />
+              </label>
+              <div class="btn-row alias-form-actions">
+                <button id="genre-save" class="btn btn-primary" type="submit">
+                  <i class="fa-solid fa-plus" aria-hidden="true"></i>追加
+                </button>
+                <button id="genre-cancel" class="btn" type="button" hidden>
+                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>キャンセル
+                </button>
+              </div>
+              <p id="genre-msg" class="muted"></p>
+            </form>
+            <input id="genre-search" type="search" placeholder="検索" autocomplete="off" aria-label="ジャンルを検索" />
+            <div id="genre-list" class="alias-list"></div>
+          </div>
         </div>
       </section>
 
@@ -433,15 +371,9 @@
           <p id="settings-msg" class="muted"></p>
         </div>
         <div class="card">
-          <h2>補充先</h2>
-          <p class="muted desc-text">
-            <span class="desc-line">「なくなりそう」の送り先。</span
-            ><span class="desc-line"
-              >開発では「テスト」フォルダのみ送信可。</span
-            >
-          </p>
+          <h2>基本の補充先</h2>
           <label class="field"
-            >補充先フォルダ
+            >基本の補充先（デフォルト）
             <select id="pantry-folder">
               <option value="">未設定</option>
             </select>
@@ -539,6 +471,29 @@
             />
           </label>
           <div class="field">
+            <label for="f-genre">ジャンル</label>
+            <div class="ingredient-name-combo">
+              <input
+                id="f-genre"
+                class="genre-name-input"
+                type="text"
+                placeholder="ジャンルを選ぶ"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+                data-genre-context="form"
+              />
+              <div
+                class="ingredient-name-suggestions genre-name-suggestions"
+                role="listbox"
+                aria-label="ジャンルの候補"
+                hidden
+              ></div>
+            </div>
+            <p id="f-genre-msg" class="muted"></p>
+          </div>
+          <div class="field">
             <span class="field-label">写真</span>
             <div class="photo-actions">
               <label class="btn" for="f-photo-file">
@@ -564,10 +519,6 @@
               </button>
             </div>
             <p id="f-photo-msg" class="muted"></p>
-            <label class="field photo-url-field"
-              >写真URL
-              <input id="f-photo" type="url" placeholder="https://..." />
-            </label>
             <img id="f-photo-preview" class="photo-preview" alt="" hidden />
           </div>
           <div class="field-row field-row-3">
