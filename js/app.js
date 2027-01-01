@@ -2716,20 +2716,17 @@ async function toggleWantToMake(id) {
 }
 
 function cardHtml(recipe, precomputed = {}) {
-  const stats = precomputed.stats || cookedStats(recipe.id);
   const photo = recipe.photoUrl
     ? `<img class="card-photo" src="${esc(recipe.photoUrl)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;card-photo-placeholder&quot;>${esc((recipe.title || "?").slice(0, 1))}</div>'">`
     : `<div class="card-photo-placeholder">${esc((recipe.title || "?").slice(0, 1))}</div>`;
-  const meta = [
-    recipe.type,
-    recipe.genre,
-    `${servingsOf(recipe)}人前`,
-    formatTimeMin(recipe.timeMin),
-    stats.count ? `${stats.count}回調理済み` : "",
-  ]
-    .filter(Boolean)
-    .map((m) => `<span>${esc(m)}</span>`)
-    .join("");
+  // 一覧カードのメタは開発者と時間だけを1行で出す。
+  // 種類・ジャンル・人前・調理回数は詳細画面で見る。
+  const author = String(recipe.author || "").trim();
+  const time = formatTimeMin(recipe.timeMin);
+  const meta =
+    author || time
+      ? `<div class="card-meta">${author ? `<span class="card-meta-author">${esc(author)}</span>` : ""}${time ? `<span class="card-meta-time"><i class="fa-solid fa-clock" aria-hidden="true"></i>${esc(time)}</span>` : ""}</div>`
+      : "";
   const allTags = manualTags(recipe);
   const tags =
     arumonoBadgeHtml(recipe, precomputed.arumonoOk) +
@@ -2745,8 +2742,7 @@ function cardHtml(recipe, precomputed = {}) {
       ${photo}
       <div class="card-body">
         <p class="card-title">${esc(recipe.title)}</p>
-        <div class="card-author">${esc(recipe.author || "")}</div>
-        <div class="card-meta">${meta}</div>
+        ${meta}
         <div class="tag-list">${tags}</div>
       </div>
     </button>
@@ -2756,19 +2752,9 @@ function cardHtml(recipe, precomputed = {}) {
 
 function renderList() {
   const list = filteredRecipes();
-  // カードごとに予定・常備食品を全件走査しないよう、先にまとめて計算する。
-  const statsByRecipe = new Map();
-  (state.data.plans || []).forEach((plan) => {
-    if (plan.status !== "cooked") return;
-    const stats = statsByRecipe.get(plan.recipeId) || { count: 0, last: "" };
-    stats.count += 1;
-    if (String(plan.date || "") > stats.last) stats.last = String(plan.date || "");
-    statsByRecipe.set(plan.recipeId, stats);
-  });
   $("recipe-grid").innerHTML = list
     .map((recipe) =>
       cardHtml(recipe, {
-        stats: statsByRecipe.get(recipe.id) || { count: 0, last: "" },
         arumonoOk: isArumonoOk(recipe),
       }),
     )
