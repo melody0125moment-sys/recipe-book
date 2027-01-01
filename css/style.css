@@ -368,6 +368,11 @@ legend {
   flex: 1;
   min-width: 0;
 }
+.filter-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.7rem;
+}
 .btn-reset-filters {
   flex-shrink: 0;
 }

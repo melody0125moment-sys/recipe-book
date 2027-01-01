@@ -65,14 +65,6 @@
               placeholder="検索"
               autocomplete="off"
             />
-            <button
-              id="btn-reset-filters"
-              class="btn btn-reset-filters"
-              type="button"
-              aria-label="検索条件をリセット"
-            >
-              <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>リセット
-            </button>
           </div>
           <div class="filter-row">
             <select id="filter-type" aria-label="種類">
@@ -168,6 +160,16 @@
             <div id="filter-ingredient-chips" class="chip-row filter-ingredient-chips"></div>
           </div>
           <div id="filter-tags" class="chip-row"></div>
+          <div class="filter-reset-row">
+            <button
+              id="btn-reset-filters"
+              class="btn btn-reset-filters"
+              type="button"
+              aria-label="検索条件をすべてリセット"
+            >
+              <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>条件をリセット
+            </button>
+          </div>
         </div>
         <div class="list-head">
           <p id="list-count" class="muted">読み込み中…</p>
