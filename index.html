@@ -76,11 +76,14 @@
               <option value="120">2時間以内</option>
               <option value="240">4時間以内</option>
             </select>
-            <div class="filter-author-wrap">
+            <div class="filter-author-wrap ingredient-name-combo">
               <input
                 id="filter-author"
+                class="author-name-input"
                 type="text"
-                list="author-names"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
                 placeholder="レシピ開発者"
                 aria-label="レシピ開発者"
                 autocomplete="off"
@@ -94,7 +97,12 @@
               >
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>
               </button>
-              <datalist id="author-names"></datalist>
+              <div
+                class="ingredient-name-suggestions author-name-suggestions"
+                role="listbox"
+                aria-label="レシピ開発者の候補"
+                hidden
+              ></div>
             </div>
             <div class="filter-genre-wrap ingredient-name-combo">
               <input
@@ -462,14 +470,26 @@
               required
             />
           </label>
-          <label class="field"
-            >レシピ開発者
-            <input
-              id="f-author"
-              type="text"
-              autocomplete="off"
-            />
-          </label>
+          <div class="field">
+            <label for="f-author">レシピ開発者</label>
+            <div class="ingredient-name-combo">
+              <input
+                id="f-author"
+                class="author-name-input"
+                type="text"
+                autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="false"
+              />
+              <div
+                class="ingredient-name-suggestions author-name-suggestions"
+                role="listbox"
+                aria-label="レシピ開発者の候補"
+                hidden
+              ></div>
+            </div>
+          </div>
           <div class="field">
             <label for="f-genre">ジャンル</label>
             <div class="ingredient-name-combo">
