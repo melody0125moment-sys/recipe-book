@@ -47,6 +47,8 @@ var SHEETS = {
     "servings",
     // wantToMake（作りたいフラグ、TRUEで有効）も末尾追加。旧データは空＝オフ。
     "wantToMake",
+    // genre（ジャンル名。genresシートで管理）も末尾追加。旧データは空。
+    "genre",
   ],
   // ingredients の note（材料ごとの補足）は既存シートのデータが
   // ずれないよう末尾に追加する。旧データは空として扱う。
@@ -87,7 +89,10 @@ var SHEETS = {
   ],
   // アプリ共通の設定（key/value）。例: pantryFolderId / pantryFolderName
   settings: ["key", "value"],
+  // ジャンルマスタ（和食・イタリアン等）。setupSheetsで初期ジャンルを入れる。
+  genres: ["name"],
 };
+var DEFAULT_GENRES_ = ["和食", "イタリアン", "中華", "韓国", "フレンチ", "タイ"];
 
 // 文字列として保存する列。分量「1/4」やタイトル・メモ等が、
 // スプレッドシートに日付・数値・数式として解釈されて化けないよう、
@@ -97,13 +102,14 @@ var SHEETS = {
 var TEXT_COLUMNS_ = {
   recipes: [
     "id", "title", "url", "photoUrl", "type", "tags", "memo",
-    "createdAt", "updatedAt", "author",
+    "createdAt", "updatedAt", "author", "genre",
   ],
   ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "note"],
   aliases: ["canonical", "aliases", "parent", "category"],
   plans: ["id", "recipeId", "date", "status", "memo", "meal"],
   pantry: ["name", "createdAt", "matchName", "low"],
   settings: ["key", "value"],
+  genres: ["name"],
 };
 // 行を書き込む。テキスト列は文字列書式にしてから入れるため、
 // 「1/4」が日付（1月4日）に、「=1+1」が数式に化けない。
@@ -159,8 +165,26 @@ function setupSheets() {
     writeRows_(sheet, name, 1, 1, [headers]);
     sheet.setFrozenRows(1);
   });
+  seedDefaultGenres_();
   bumpListCacheVersion_();
   return "セットアップ完了";
+}
+
+// ジャンルシートが空のときだけ初期ジャンルを入れる。
+// ユーザーが全部削除した後にsetupSheetsを再実行すると初期分が戻る点に注意
+// （通常の保存・読み取りでは勝手に復活させない）。
+function seedDefaultGenres_() {
+  var sheet = spreadsheet_().getSheetByName("genres");
+  if (!sheet || sheet.getLastRow() > 1) return;
+  writeRows_(
+    sheet,
+    "genres",
+    2,
+    1,
+    DEFAULT_GENRES_.map(function (name) {
+      return [name];
+    }),
+  );
 }
 
 // 開発用シートにだけ実行する想定のサンプル投入（任意）
@@ -174,6 +198,7 @@ function setupSampleData() {
       url: "https://example.com/curry",
       photoUrl: "",
       type: "主菜",
+      genre: "和食",
       author: "お母さん",
       tags: ["簡単"],
       timeMin: 45,
@@ -315,6 +340,12 @@ function doPost(e) {
           withLock_(function () {
             return deletePantry_(payload);
           }, 15000),
+        );
+      case "saveGenres":
+        return json_(
+          withLock_(function () {
+            return saveGenres_(payload);
+          }),
         );
       case "saveAliases":
         return json_(
@@ -545,6 +576,7 @@ function listAllUncached_() {
       author: textValue_(r.author),
       servings: Number(r.servings) > 0 ? Number(r.servings) : 2,
       wantToMake: parseFlag_(r.wantToMake),
+      genre: textValue_(r.genre),
       createdAt: dateStr_(r.createdAt),
       ingredients: byRecipe[r.id] || [],
     };
@@ -594,6 +626,7 @@ function listAllUncached_() {
     recipes: recipes,
     plans: plans,
     aliases: aliases,
+    genres: readGenres_(),
     pantry: pantry,
     settings: readSettings_(),
   };
@@ -604,6 +637,7 @@ function saveRecipe_(payload) {
   if (!r.title) throw new Error("タイトルがありません");
   var id = r.id || Utilities.getUuid();
   var today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
+  ensureHeaders_("recipes");
   upsertRow_("recipes", id, [
     id,
     r.title,
@@ -618,6 +652,7 @@ function saveRecipe_(payload) {
     r.author || "",
     Number(r.servings) > 0 ? Number(r.servings) : 2,
     parseFlag_(r.wantToMake) ? true : "",
+    String(r.genre || "").trim(),
   ]);
   // 既存シートに note 列が無ければ見出し末尾へ足す
   var sheet = ensureHeaders_("ingredients");
@@ -863,8 +898,76 @@ function deletePantry_(payload) {
   return { ok: true };
 }
 
+/* ---------- ジャンルマスタ（genresシート） ---------- */
+function readGenres_() {
+  var seen = {};
+  var result = [];
+  readRows_("genres").forEach(function (row) {
+    var name = textValue_(row.name).trim();
+    if (!name || seen[name]) return;
+    seen[name] = true;
+    result.push(name);
+  });
+  return result;
+}
+// ジャンルを全件置き換えで保存する。rename（{from,to}）／remove（名前）が
+// あれば、既存レシピのgenre列も追随させる（改名は新しい名前へ、
+// 削除は空にする）ため、レシピ側が壊れた名前を指したままにならない。
+function saveGenres_(payload) {
+  var incoming = payload.genres || [];
+  var seen = {};
+  var names = [];
+  incoming.forEach(function (name) {
+    var clean = String(name || "").trim();
+    if (!clean) return;
+    if (seen[clean]) throw new Error("ジャンルが重複しています: " + clean);
+    seen[clean] = true;
+    names.push(clean);
+  });
+  var sheet = ensureHeaders_("genres");
+  var lastRow = sheet.getLastRow();
+  if (lastRow > 1)
+    sheet.getRange(2, 1, lastRow - 1, SHEETS.genres.length).clearContent();
+  if (names.length)
+    writeRows_(
+      sheet,
+      "genres",
+      2,
+      1,
+      names.map(function (name) {
+        return [name];
+      }),
+    );
+  var rename = payload.rename || null;
+  var remove = String(payload.remove || "").trim();
+  if ((rename && rename.from) || remove) {
+    var recipesSheet = ensureHeaders_("recipes");
+    var genreCol = SHEETS.recipes.indexOf("genre") + 1;
+    var rLast = recipesSheet.getLastRow();
+    if (rLast > 1) {
+      var values = recipesSheet
+        .getRange(2, genreCol, rLast - 1, 1)
+        .getValues();
+      var changed = false;
+      values.forEach(function (row) {
+        var current = String(row[0] || "").trim();
+        if (rename && current === String(rename.from).trim()) {
+          row[0] = String(rename.to || "").trim();
+          changed = true;
+        } else if (remove && current === remove) {
+          row[0] = "";
+          changed = true;
+        }
+      });
+      if (changed)
+        writeRows_(recipesSheet, "recipes", 2, genreCol, values);
+    }
+  }
+  return { ok: true, genres: names };
+}
+
 /* ---------- 食品マスタ（aliasesシート） ---------- */
-// 食品マスタ項目を全件置き換えで保存する（アプリの食品マスタタブから）。
+// 食品マスタ項目を全件置き換えで保存する（アプリのマスタ登録（食品）から）。
 // 固定辞書は無く、全部ユーザー登録のみ。
 function saveAliases_(payload) {
   var incoming = payload.aliases || [];
@@ -1463,7 +1566,7 @@ function sendPantryLow_(payload) {
   var folderName = String(payload.folderName || settings.pantryFolderName || "");
   if (!folderId)
     throw new Error(
-      "常備食品の補充先フォルダが未設定です。設定画面で選んでください",
+      "常備食品の基本の補充先（デフォルト）が未設定です。設定画面で選んでください（基本は「スーパー」で、ほかのフォルダも選べます）",
     );
   var note = "常備食品の補充";
 
