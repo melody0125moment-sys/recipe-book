@@ -490,6 +490,10 @@ legend {
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
 }
 .recipe-card {
+  /* iOS Safariのボタン既定色（青）にならないよう通常の文字色にする */
+  color: var(--ink);
+  -webkit-appearance: none;
+  appearance: none;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -578,13 +582,14 @@ legend {
   flex: 1;
 }
 .card-title {
+  color: var(--ink);
   font-weight: 700;
   font-size: 0.92rem;
   line-height: 1.45;
   margin: 0 0 0.4rem;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* line-clampだと時間バッジの後ろに「…」が出るため使わない。
+     省略はJS側でタイトル末尾に付け、ここでは2行分で隠すだけにする */
+  max-height: calc(2 * 1.45em);
   overflow: hidden;
   min-height: calc(2 * 1.45em);
 }
