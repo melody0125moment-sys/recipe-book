@@ -574,14 +574,6 @@ legend {
   overflow: hidden;
   min-height: calc(2 * 1.35em);
 }
-.card-author {
-  color: var(--muted);
-  font-size: 0.75rem;
-  min-height: 1.2em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .card-meta {
   color: var(--muted);
   font-size: 0.75rem;
@@ -589,6 +581,30 @@ legend {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+}
+/* 一覧カードのメタ（開発者・時間）は1行に収める */
+.recipe-card .card-meta {
+  flex-wrap: nowrap;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.recipe-card .card-meta-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recipe-card .card-meta-time {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: #f7e8dd;
+  color: var(--accent-dark);
+  font-weight: 700;
+  line-height: 1.35;
 }
 .recipe-card .tag-list {
   display: flex;
