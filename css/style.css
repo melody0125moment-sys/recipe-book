@@ -563,19 +563,11 @@ legend {
   flex-direction: column;
   flex: 1;
 }
-.card-title-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.4rem;
-  margin-bottom: 0.15rem;
-}
 .card-title {
-  flex: 1;
-  min-width: 0;
   font-weight: 700;
   font-size: 0.92rem;
   line-height: 1.35;
-  margin: 0;
+  margin: 0 0 0.15rem;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -603,11 +595,10 @@ legend {
   text-overflow: ellipsis;
 }
 .recipe-card .card-meta-time {
-  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  margin-top: 0.05rem;
+  vertical-align: 0.12em;
   font-size: 0.75rem;
   white-space: nowrap;
   padding: 0.08rem 0.42rem;
