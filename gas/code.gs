@@ -1566,7 +1566,7 @@ function sendPantryLow_(payload) {
   var folderName = String(payload.folderName || settings.pantryFolderName || "");
   if (!folderId)
     throw new Error(
-      "常備食品の基本の補充先（デフォルト）が未設定です。設定画面で選んでください（基本は「スーパー」で、ほかのフォルダも選べます）",
+      "基本の補充先が未設定です。設定画面で選んでください",
     );
   var note = "常備食品の補充";
 

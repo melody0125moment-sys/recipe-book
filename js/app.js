@@ -6709,7 +6709,7 @@ function renderPantryLowMsg() {
     const promptSelectedId =
       previousFolderId || (promptDefault ? promptDefault.folderId : "");
     html += `<div class="pantry-low-box status-msg">
-      <p>${esc(names)}の基本の補充先を選んでください。基本は「スーパー」で、ほかのフォルダも選べます。</p>
+      <p>${esc(names)}の基本の補充先を選んでください。</p>
       <label class="field">基本の補充先（デフォルト）
         <select id="pantry-prompt-folder">
           <option value="">選んでください</option>
