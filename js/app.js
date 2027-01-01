@@ -2466,17 +2466,20 @@ function renderEnvBadge() {
   badge.hidden = !isDev;
   $("mode-badge").hidden = !state.isMock;
 }
-function renderAuthorDatalist() {
-  const names = [
+function authorNames() {
+  return [
     ...new Set(
       state.data.recipes
         .map((r) => String(r.author || "").trim())
         .filter(Boolean),
     ),
   ].sort((a, b) => a.localeCompare(b, "ja"));
-  $("author-names").innerHTML = names
-    .map((n) => `<option value="${esc(n)}"></option>`)
-    .join("");
+}
+function authorCandidates(query) {
+  const q = normalizeName(query);
+  return authorNames()
+    .filter((name) => !q || normalizeName(name).includes(q))
+    .slice(0, 20);
 }
 function updateAuthorFilterClear() {
   $("filter-author-clear").hidden = !$("filter-author").value;
@@ -6528,7 +6531,6 @@ function renderCurrentView() {
       renderPantryFolderSetting();
       break;
     default:
-      renderAuthorDatalist();
       renderFilterIngredients();
       renderList();
       break;
@@ -6941,6 +6943,203 @@ async function refreshPantryFolderOptions() {
     setInlineMessage("pantry-folder-msg", "取得エラー: " + err.message, "error");
   }
   renderPantryFolderSetting();
+}
+
+/* ---------- レシピ開発者入力（検索候補） ---------- */
+// 登録済みの開発者名を候補に出す。完全一致でなくても自由入力のまま保存できる。
+let authorNameActiveInput = null;
+let authorNameSuggestionItems = [];
+let authorNameActiveIndex = -1;
+let authorNameCloseTimer = null;
+function authorSuggestionBox(input) {
+  const combo = input && input.closest(".ingredient-name-combo");
+  return combo ? combo.querySelector(".author-name-suggestions") : null;
+}
+function closeAuthorSuggestions() {
+  if (authorNameCloseTimer) {
+    clearTimeout(authorNameCloseTimer);
+    authorNameCloseTimer = null;
+  }
+  document.querySelectorAll(".author-name-suggestions").forEach((box) => {
+    box.classList.remove("is-closing");
+    box.hidden = true;
+    box.innerHTML = "";
+    box.style.maxHeight = "";
+  });
+  document.querySelectorAll(".author-name-input").forEach((input) => {
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  });
+  authorNameActiveInput = null;
+  authorNameSuggestionItems = [];
+  authorNameActiveIndex = -1;
+}
+function setAuthorNameActiveIndex(index) {
+  const input = authorNameActiveInput;
+  const box = authorSuggestionBox(input);
+  if (!input || !box || !authorNameSuggestionItems.length) return;
+  authorNameActiveIndex = Math.max(
+    0,
+    Math.min(index, authorNameSuggestionItems.length - 1),
+  );
+  box.querySelectorAll(".ingredient-name-option").forEach((el, idx) => {
+    const active = idx === authorNameActiveIndex;
+    el.classList.toggle("is-active", active);
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    if (active) {
+      const boxRect = box.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      if (elRect.top < boxRect.top) box.scrollTop -= boxRect.top - elRect.top;
+      else if (elRect.bottom > boxRect.bottom)
+        box.scrollTop += elRect.bottom - boxRect.bottom;
+    }
+  });
+  input.setAttribute(
+    "aria-activedescendant",
+    `author-name-option-${authorNameActiveIndex}`,
+  );
+}
+function selectAuthorSuggestion(index, deferClose = false) {
+  const input = authorNameActiveInput;
+  const name = authorNameSuggestionItems[index];
+  if (!input || !name) return;
+  input.value = name;
+  if (input.id === "filter-author") {
+    updateAuthorFilterClear();
+    renderList();
+  }
+  if (!deferClose) {
+    closeAuthorSuggestions();
+    input.focus({ preventScroll: true });
+    return;
+  }
+  const box = authorSuggestionBox(input);
+  authorNameActiveIndex = -1;
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
+  if (box) box.classList.add("is-closing");
+  if (authorNameCloseTimer) clearTimeout(authorNameCloseTimer);
+  authorNameCloseTimer = setTimeout(closeAuthorSuggestions, 400);
+  input.focus({ preventScroll: true });
+}
+function renderAuthorSuggestions(input, force = false) {
+  const box = authorSuggestionBox(input);
+  if (!input || !box) return;
+  if (authorNameCloseTimer && authorNameActiveInput === input && !force)
+    return;
+  if (authorNameCloseTimer) {
+    clearTimeout(authorNameCloseTimer);
+    authorNameCloseTimer = null;
+  }
+  if (authorNameActiveInput && authorNameActiveInput !== input)
+    closeAuthorSuggestions();
+  authorNameActiveInput = input;
+  box.classList.remove("is-closing");
+  authorNameSuggestionItems = authorCandidates(input.value);
+  if (authorNameActiveIndex >= authorNameSuggestionItems.length)
+    authorNameActiveIndex = -1;
+  if (!authorNameSuggestionItems.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    box.style.maxHeight = "";
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  box.innerHTML = authorNameSuggestionItems
+    .map(
+      (name, idx) => `<button type="button" class="ingredient-name-option${idx === authorNameActiveIndex ? " is-active" : ""}" id="author-name-option-${idx}" role="option" aria-selected="${idx === authorNameActiveIndex}" data-author-name-option="${idx}">
+        <span class="ingredient-name-option-main">
+          <span class="ingredient-name-option-name">${esc(name)}</span>
+        </span>
+      </button>`,
+    )
+    .join("");
+  box.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  if (authorNameActiveIndex >= 0)
+    input.setAttribute(
+      "aria-activedescendant",
+      `author-name-option-${authorNameActiveIndex}`,
+    );
+  else input.removeAttribute("aria-activedescendant");
+  box.querySelectorAll("[data-author-name-option]").forEach((el) => {
+    const idx = Number(el.dataset.authorNameOption);
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      selectAuthorSuggestion(idx, true);
+    });
+    el.addEventListener("pointerup", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    el.addEventListener("mouseenter", () => setAuthorNameActiveIndex(idx));
+  });
+  ensureSuggestionBoxVisible(input, box);
+  scheduleSuggestionVisibilityChecks(input, box);
+}
+function bindAuthorInputs() {
+  document.addEventListener("input", (e) => {
+    const input = e.target.closest(".author-name-input");
+    if (!input) return;
+    authorNameActiveIndex = -1;
+    renderAuthorSuggestions(input, true);
+  });
+  document.addEventListener("focusin", (e) => {
+    const input = e.target.closest(".author-name-input");
+    if (!input) return;
+    renderAuthorSuggestions(input);
+  });
+  document.addEventListener("focusout", (e) => {
+    const input = e.target.closest(".author-name-input");
+    if (!input) return;
+    const next = e.relatedTarget;
+    if (!next || !next.closest || !next.closest(".ingredient-name-combo"))
+      closeAuthorSuggestions();
+  });
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const input = e.target.closest(".author-name-input");
+      if (!input || e.isComposing) return;
+      const box = authorSuggestionBox(input);
+      const open =
+        authorNameActiveInput === input &&
+        box &&
+        !box.hidden &&
+        !box.classList.contains("is-closing") &&
+        authorNameSuggestionItems.length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!open) renderAuthorSuggestions(input, true);
+        setAuthorNameActiveIndex(authorNameActiveIndex + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!open) renderAuthorSuggestions(input, true);
+        setAuthorNameActiveIndex(
+          authorNameActiveIndex < 0
+            ? authorNameSuggestionItems.length - 1
+            : authorNameActiveIndex - 1,
+        );
+      } else if (e.key === "Enter" && open && authorNameActiveIndex >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectAuthorSuggestion(authorNameActiveIndex);
+      } else if (e.key === "Escape" && open) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAuthorSuggestions();
+      }
+    },
+    true,
+  );
 }
 
 /* ---------- ジャンル入力（検索候補・その場登録） ---------- */
@@ -8161,6 +8360,7 @@ function init() {
     clearInlineMessage("genre-msg");
   });
   $("genre-search").addEventListener("input", renderGenres);
+  bindAuthorInputs();
   bindGenreInputs();
 
   preventEnterSubmit($("alias-form"));
