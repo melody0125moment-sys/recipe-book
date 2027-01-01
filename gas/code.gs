@@ -89,13 +89,74 @@ var SHEETS = {
   settings: ["key", "value"],
 };
 
+// 文字列として保存する列。分量「1/4」やタイトル・メモ等が、
+// スプレッドシートに日付・数値・数式として解釈されて化けないよう、
+// 書き込む前にセル書式を文字列（@）にしてから値を入れる。
+// 数値・真偽値の列（timeMin / servings / wantToMake / sort）だけ除く。
+// 日付列（createdAt / updatedAt / date）も yyyy-MM-dd の文字列で持つ。
+var TEXT_COLUMNS_ = {
+  recipes: [
+    "id", "title", "url", "photoUrl", "type", "tags", "memo",
+    "createdAt", "updatedAt", "author",
+  ],
+  ingredients: ["id", "recipeId", "kind", "name", "amount", "subForId", "note"],
+  aliases: ["canonical", "aliases", "parent", "category"],
+  plans: ["id", "recipeId", "date", "status", "memo", "meal"],
+  pantry: ["name", "createdAt", "matchName", "low"],
+  settings: ["key", "value"],
+};
+// 行を書き込む。テキスト列は文字列書式にしてから入れるため、
+// 「1/4」が日付（1月4日）に、「=1+1」が数式に化けない。
+// 既に日付化したセルへ上書きする場合も、書式を先に変えることで直る。
+function writeRows_(sheet, sheetName, startRow, startCol, rows) {
+  if (!rows || !rows.length) return;
+  var headers = SHEETS[sheetName] || [];
+  var textCols = TEXT_COLUMNS_[sheetName] || [];
+  var width = rows[0].length;
+  var out = rows.map(function (row) {
+    return row.map(function (value, i) {
+      var header = headers[startCol - 1 + i];
+      if (textCols.indexOf(header) < 0) return value;
+      return value == null ? "" : String(value);
+    });
+  });
+  // 連続するテキスト列はまとめて書式設定する（シート往復を減らす）
+  var runStart = -1;
+  for (var i = 0; i <= width; i++) {
+    var isText =
+      i < width && textCols.indexOf(headers[startCol - 1 + i]) >= 0;
+    if (isText && runStart < 0) runStart = i;
+    if (!isText && runStart >= 0) {
+      sheet
+        .getRange(startRow, startCol + runStart, rows.length, i - runStart)
+        .setNumberFormat("@");
+      runStart = -1;
+    }
+  }
+  sheet.getRange(startRow, startCol, rows.length, width).setValues(out);
+}
+function writeCell_(sheet, sheetName, row, col, value) {
+  writeRows_(sheet, sheetName, row, col, [[value]]);
+}
+// 読み取り時の文字列化。旧データで「1/4」が日付セルに化けている場合は、
+// 日付文字列（Sun Jan 04 2026 ...）をそのまま返さず、元の分数に戻す。
+// テキスト列に日付型が入るのはシートの自動解釈によるものだけのため。
+function textValue_(value) {
+  if (value == null) return "";
+  if (Object.prototype.toString.call(value) === "[object Date]") {
+    if (isNaN(value.getTime())) return "";
+    return value.getMonth() + 1 + "/" + value.getDate();
+  }
+  return String(value);
+}
+
 /* ---------- セットアップ ---------- */
 function setupSheets() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(SHEETS).forEach(function (name) {
     var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
     var headers = SHEETS[name];
-    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    writeRows_(sheet, name, 1, 1, [headers]);
     sheet.setFrozenRows(1);
   });
   bumpListCacheVersion_();
@@ -175,7 +236,9 @@ function setupSampleData() {
   var pantrySheet = sheet_("pantry");
   if (pantrySheet.getLastRow() < 2) {
     ["塩", "砂糖", "しょうゆ", "みりん", "お米", "たまご"].forEach(function (name) {
-      pantrySheet.appendRow([name, today, name, ""]);
+      writeRows_(pantrySheet, "pantry", pantrySheet.getLastRow() + 1, 1, [
+        [name, today, name, ""],
+      ]);
     });
   }
   bumpListCacheVersion_();
@@ -377,13 +440,11 @@ function upsertRow_(name, id, rowValues) {
     lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).getValues() : [];
   for (var i = 0; i < ids.length; i++) {
     if (String(ids[i][0]) === String(id)) {
-      sheet.getRange(i + 2, 1, 1, rowValues.length).setValues([rowValues]);
+      writeRows_(sheet, name, i + 2, 1, [rowValues]);
       return;
     }
   }
-  sheet
-    .getRange(Math.max(lastRow, 1) + 1, 1, 1, rowValues.length)
-    .setValues([rowValues]);
+  writeRows_(sheet, name, Math.max(lastRow, 1) + 1, 1, [rowValues]);
 }
 function deleteRowsWhere_(name, columnIndex, value) {
   var sheet = sheet_(name);
@@ -458,30 +519,30 @@ function listAllUncached_() {
     })
     .forEach(function (ing) {
       (byRecipe[ing.recipeId] = byRecipe[ing.recipeId] || []).push({
-        id: String(ing.id),
-        kind: String(ing.kind),
-        name: String(ing.name),
-        amount: String(ing.amount || ""),
-        note: String(ing.note || ""),
-        subForId: String(ing.subForId || ""),
+        id: textValue_(ing.id),
+        kind: textValue_(ing.kind),
+        name: textValue_(ing.name),
+        amount: textValue_(ing.amount),
+        note: textValue_(ing.note),
+        subForId: textValue_(ing.subForId),
       });
     });
   var recipes = readRows_("recipes").map(function (r) {
     return {
-      id: String(r.id),
-      title: String(r.title),
-      url: String(r.url || ""),
-      photoUrl: String(r.photoUrl || ""),
-      type: String(r.type || "その他"),
-      tags: String(r.tags || "")
+      id: textValue_(r.id),
+      title: textValue_(r.title),
+      url: textValue_(r.url),
+      photoUrl: textValue_(r.photoUrl),
+      type: textValue_(r.type) || "その他",
+      tags: textValue_(r.tags)
         .split(",")
         .map(function (t) {
           return t.trim();
         })
         .filter(Boolean),
       timeMin: r.timeMin === "" ? "" : Number(r.timeMin),
-      memo: String(r.memo || ""),
-      author: String(r.author || ""),
+      memo: textValue_(r.memo),
+      author: textValue_(r.author),
       servings: Number(r.servings) > 0 ? Number(r.servings) : 2,
       wantToMake: parseFlag_(r.wantToMake),
       createdAt: dateStr_(r.createdAt),
@@ -490,19 +551,19 @@ function listAllUncached_() {
   });
   var plans = readRows_("plans").map(function (p) {
     return {
-      id: String(p.id),
-      recipeId: String(p.recipeId),
+      id: textValue_(p.id),
+      recipeId: textValue_(p.recipeId),
       date: dateStr_(p.date),
-      status: String(p.status),
-      memo: String(p.memo || ""),
-      meal: String(p.meal || ""),
+      status: textValue_(p.status),
+      memo: textValue_(p.memo),
+      meal: textValue_(p.meal),
     };
   });
   var pantry = readRows_("pantry")
     .map(function (row) {
       return {
-        name: String(row.name || ""),
-        matchName: String(row.matchName || ""),
+        name: textValue_(row.name),
+        matchName: textValue_(row.matchName),
         createdAt: dateStr_(row.createdAt),
         low: parseLow_(row.low),
       };
@@ -513,15 +574,15 @@ function listAllUncached_() {
   var aliases = readRows_("aliases")
     .map(function (a) {
       return {
-        canonical: String(a.canonical),
-        aliases: String(a.aliases || "")
+        canonical: textValue_(a.canonical),
+        aliases: textValue_(a.aliases)
           .split(",")
           .map(function (t) {
             return t.trim();
           })
           .filter(Boolean),
-        parent: String(a.parent || ""),
-        category: String(a.category || ""),
+        parent: textValue_(a.parent),
+        category: textValue_(a.category),
       };
     })
     .filter(function (a) {
@@ -600,23 +661,17 @@ function replaceIngredientRows_(sheet, recipeId, rows) {
   if (!contiguous) {
     deleteRowsWhere_("ingredients", 1, recipeId);
     if (rows.length) {
-      sheet
-        .getRange(sheet.getLastRow() + 1, 1, rows.length, SHEETS.ingredients.length)
-        .setValues(rows);
+      writeRows_(sheet, "ingredients", sheet.getLastRow() + 1, 1, rows);
     }
     return;
   }
   if (existing.length && rows.length) {
     var overwrite = Math.min(existing.length, rows.length);
-    sheet
-      .getRange(existing[0], 1, overwrite, SHEETS.ingredients.length)
-      .setValues(rows.slice(0, overwrite));
+    writeRows_(sheet, "ingredients", existing[0], 1, rows.slice(0, overwrite));
   }
   if (rows.length > existing.length) {
     var extra = rows.slice(existing.length);
-    sheet
-      .getRange(sheet.getLastRow() + 1, 1, extra.length, SHEETS.ingredients.length)
-      .setValues(extra);
+    writeRows_(sheet, "ingredients", sheet.getLastRow() + 1, 1, extra);
   } else if (existing.length > rows.length) {
     // 余った既存行だけ消す（全部消す場合もここで消える）
     var surplusStart = existing[0] + rows.length;
@@ -718,7 +773,7 @@ function ensureHeaders_(name) {
   });
   // 見出しが既に合っていれば書き直さない。
   // 常備食品の保存ごとに無駄なシート書き込みをしないため。
-  if (!matches) sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  if (!matches) writeRows_(sheet, name, 1, 1, [headers]);
   return sheet;
 }
 
@@ -748,10 +803,10 @@ function savePantry_(payload) {
     if (rowMatch && matchName && rowMatch !== matchName) continue;
     // 既存行: 照合名が空なら補い、lowが指定されていれば更新する
     if (matchName && matchCol >= 0 && !rowMatch) {
-      sheet.getRange(i + 1, matchCol + 1).setValue(matchName);
+      writeCell_(sheet, "pantry", i + 1, matchCol + 1, matchName);
     }
     if (hasLow && lowCol >= 0) {
-      sheet.getRange(i + 1, lowCol + 1).setValue(payload.low ? "TRUE" : "");
+      writeCell_(sheet, "pantry", i + 1, lowCol + 1, payload.low ? "TRUE" : "");
     }
     return {
       ok: true,
@@ -765,7 +820,9 @@ function savePantry_(payload) {
     };
   }
   var today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
-  sheet.appendRow([name, today, matchName, hasLow && payload.low ? "TRUE" : ""]);
+  writeRows_(sheet, "pantry", sheet.getLastRow() + 1, 1, [
+    [name, today, matchName, hasLow && payload.low ? "TRUE" : ""],
+  ]);
   return {
     ok: true,
     name: name,
@@ -858,7 +915,7 @@ function saveAliases_(payload) {
     sheet.getRange(2, 1, lastRow - 1, SHEETS.aliases.length).clearContent();
   }
   if (rows.length) {
-    sheet.getRange(2, 1, rows.length, SHEETS.aliases.length).setValues(rows);
+    writeRows_(sheet, "aliases", 2, 1, rows);
   }
   return { ok: true, count: rows.length };
 }
@@ -868,7 +925,7 @@ function readSettings_() {
   var settings = {};
   readRows_("settings").forEach(function (row) {
     var key = String(row.key || "").trim();
-    if (key) settings[key] = String(row.value == null ? "" : row.value);
+    if (key) settings[key] = textValue_(row.value);
   });
   return settings;
 }
@@ -881,14 +938,14 @@ function saveSettings_(payload) {
     var found = false;
     for (var i = 1; i < values.length; i++) {
       if (String(values[i][0] || "").trim() === key) {
-        sheet.getRange(i + 1, 2).setValue(value);
+        writeCell_(sheet, "settings", i + 1, 2, value);
         values[i][1] = value;
         found = true;
         break;
       }
     }
     if (!found) {
-      sheet.appendRow([key, value]);
+      writeRows_(sheet, "settings", sheet.getLastRow() + 1, 1, [[key, value]]);
       values.push([key, value]);
     }
   });

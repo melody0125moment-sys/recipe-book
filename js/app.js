@@ -58,6 +58,27 @@ function normalizeRecipeTags(tags) {
   });
   return normalized;
 }
+// 分量「1/4」がスプレッドシートで日付に化けると、古いGASからは
+// "Sun Jan 04 2026 00:00:00 GMT+0900 (...)" のような日付文字列で返る。
+// そのまま表示せず、元の分数（月/日）に戻す。日付として読めない
+// 文字列はそのまま返す。新しいGASでは文字列書式で保存するため化けない。
+const MONTH_NAMES = {
+  Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6,
+  Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12,
+};
+function normalizeAmountText(value) {
+  const text = String(value == null ? "" : value).trim();
+  if (!text) return "";
+  // Date#toString 形式（例: Sun Jan 04 2026 00:00:00 GMT+0900 (日本標準時)）
+  let m = text.match(
+    /^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT[+-]\d{4}(?:\s+\(.*\))?$/,
+  );
+  if (m) return `${MONTH_NAMES[m[1]]}/${Number(m[2])}`;
+  // ISO形式・スラッシュ形式の日付だけが返ってきた場合も分数に戻す
+  m = text.match(/^\d{4}[-\/](\d{1,2})[-\/](\d{1,2})(?:[T ].*)?$/);
+  if (m) return `${Number(m[1])}/${Number(m[2])}`;
+  return text;
+}
 // 「ありものでOK」は手動タグではなく、常備食品からの自動判定バッジ。
 // 登録・編集フォームのタグ選択肢には出さず、一覧の絞り込みチップにだけ出す。
 const ARUMONO_LABEL = "ありものでOK";
@@ -1518,6 +1539,11 @@ async function loadData() {
   (state.data.recipes || []).forEach((r) => {
     r.tags = normalizeRecipeTags(r.tags);
     r.wantToMake = isWantToMake(r);
+    // 旧データで日付に化けた分量は、表示・編集の前に分数へ戻す
+    // （編集して保存し直せば、シート側も文字列として直る）
+    (r.ingredients || []).forEach((ing) => {
+      if (ing) ing.amount = normalizeAmountText(ing.amount);
+    });
   });
   state.aliasRows = normalizeAliasRows(state.data.aliases);
   state.data.aliases = prepareAliasRows(state.aliasRows);
@@ -1559,7 +1585,7 @@ function applyRecipeLocal(recipe, res) {
       id: String(ing.id || ""),
       kind: String(ing.kind || "main"),
       name: String(ing.name || ""),
-      amount: String(ing.amount || ""),
+      amount: normalizeAmountText(ing.amount),
       note: String(ing.note || ""),
       subForId: String(ing.subForId || ""),
     })),
